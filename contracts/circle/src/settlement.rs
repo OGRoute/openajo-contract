@@ -9,6 +9,25 @@ use crate::errors::Error;
 use crate::types::{CircleStatus, DataKey, GlobalConfig};
 use crate::{ReputationClient, BPS_DENOMINATOR};
 
+/// Split a settled cycle's `pot` into `(protocol_fee, keeper_reward,
+/// recipient_amount)`. The three always add up to `pot`.
+///
+/// `slashed` is the part of `pot` that came from slashed deposits. The keeper
+/// reward is a share of that part only, never of members' contributions. The
+/// protocol fee is taken from what is left after the keeper reward. Both round
+/// down, so any remainder stays with the recipient.
+pub(crate) fn apply_fees(
+    pot: i128,
+    slashed: i128,
+    fee_bps: u32,
+    keeper_bps: u32,
+) -> (i128, i128, i128) {
+    let keeper_reward = slashed * keeper_bps as i128 / BPS_DENOMINATOR as i128;
+    let after_keeper = pot - keeper_reward;
+    let protocol_fee = after_keeper * fee_bps as i128 / BPS_DENOMINATOR as i128;
+    (protocol_fee, keeper_reward, after_keeper - protocol_fee)
+}
+
 /// Settle a due cycle, optionally rewarding `keeper` from slashed funds.
 ///
 /// `keeper` is any address the caller supplies; if the circle's
@@ -51,9 +70,7 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let this = env.current_contract_address();
 
     // 1) Collect the pot: contributions already escrowed by payers, plus
-    //    slashes from active members who missed. Track slashed_total before
-    //    this cycle so we can compute the keeper's share.
-    let old_slashed_total = circle.slashed_total;
+    //    slashes from active members who missed.
     let mut pot: i128 = 0;
     let mut payers: Vec<Address> = vec![&env];
     let mut slashed_who: Vec<Address> = vec![&env];
@@ -95,13 +112,7 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
             .remove(&DataKey::Paid(circle_id, cycle, p));
     }
 
-    // 2) Compute keeper reward from this cycle's slashes only — never from
-    //    contributions. The reward is deducted from the pot before payout.
-    let slash_this_cycle = circle.slashed_total - old_slashed_total;
-    let keeper_reward =
-        (slash_this_cycle * circle.keeper_reward_bps as i128) / BPS_DENOMINATOR as i128;
-
-    // 3) Find the first recipient in payout order: custom order if set,
+    // 2) Find the first recipient in payout order: custom order if set,
     //    otherwise join order (the members list). The protocol fee is
     //    deducted from the recipient's payout (not fallback redistribution).
     let custom_order = crate::storage::read_payout_order(&env, circle_id);
@@ -117,18 +128,13 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let settle_recipient = recipient.clone();
     match recipient {
         Some(r) => {
+            let (fee, keeper_reward, payout_pot) =
+                apply_fees(pot, cycle_slashed, config.fee_bps, circle.keeper_reward_bps);
             // Pay keeper from slash proceeds (never from contributions).
             if keeper_reward > 0 {
                 tok.transfer(&this, &keeper, &keeper_reward);
                 crate::events::keeper_reward(&env, circle_id, &keeper, keeper_reward);
             }
-            // Deduct protocol fee from the net pot after keeper.
-            let fee = if config.fee_bps > 0 {
-                (pot - keeper_reward) * config.fee_bps as i128 / BPS_DENOMINATOR as i128
-            } else {
-                0
-            };
-            let payout_pot = pot - keeper_reward - fee;
             if fee > 0 {
                 tok.transfer(&this, &config.fee_recipient, &fee);
             }
@@ -184,7 +190,7 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
         settle_recipient,
     );
 
-    // 4) Complete when no active member is still owed a payout; otherwise
+    // 3) Complete when no active member is still owed a payout; otherwise
     //    advance the cycle.
     let mut done = true;
     for m in members.iter() {
