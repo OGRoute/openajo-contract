@@ -20,14 +20,14 @@ mod validation;
 
 use errors::Error;
 use soroban_sdk::{
-    contract, contractclient, contractimpl, panic_with_error, token, vec, Address, BytesN, Env, String, Vec,
+    contract, contractclient, contractimpl, panic_with_error, token, vec, Address, BytesN, Env,
+    String, Vec,
 };
 use ttl_helpers::{extend_instance, extend_persistent};
 use types::{Circle, CircleParams, CircleStatus, DataKey, GlobalConfig, MemberState};
 
 /// Maximum number of circles returned by `get_circles` per call.
 pub const MAX_PAGE_SIZE: u32 = 50;
-
 
 /// Shortest cycle a circle may run, in seconds (one hour).
 ///
@@ -102,8 +102,19 @@ impl CircleContract {
         keeper_reward_bps: u32,
     ) -> u32 {
         create_circle_inner(
-            env, creator, token, contribution, deposit, size, period_secs, 0,
-            meta, start_at, auto_settle, randomize_order, keeper_reward_bps,
+            env,
+            creator,
+            token,
+            contribution,
+            deposit,
+            size,
+            period_secs,
+            0,
+            meta,
+            start_at,
+            auto_settle,
+            randomize_order,
+            keeper_reward_bps,
         )
     }
 
@@ -125,18 +136,38 @@ impl CircleContract {
         keeper_reward_bps: u32,
     ) -> u32 {
         create_circle_inner(
-            env, creator, token, contribution, deposit, size, period_secs, grace_secs,
-            meta, start_at, auto_settle, randomize_order, keeper_reward_bps,
+            env,
+            creator,
+            token,
+            contribution,
+            deposit,
+            size,
+            period_secs,
+            grace_secs,
+            meta,
+            start_at,
+            auto_settle,
+            randomize_order,
+            keeper_reward_bps,
         )
     }
 
     /// Creator only: open a new circle using a [`CircleParams`] bundle.
     pub fn create_circle_with_params(env: Env, creator: Address, params: CircleParams) -> u32 {
         create_circle_inner(
-            env, creator,
-            params.token, params.contribution, params.deposit,
-            params.size, params.period_secs, 0,
-            None, 0, false, false, 0,
+            env,
+            creator,
+            params.token,
+            params.contribution,
+            params.deposit,
+            params.size,
+            params.period_secs,
+            0,
+            None,
+            0,
+            false,
+            false,
+            0,
         )
     }
 
@@ -650,7 +681,6 @@ fn create_circle_inner(
     events::create(&env, id, &creator);
     id
 }
-
 
 mod test;
 

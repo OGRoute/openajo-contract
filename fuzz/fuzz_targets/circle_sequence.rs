@@ -85,6 +85,11 @@ fuzz_target!(|input: Input| {
         &(p.deposit as i128),
         &(p.size as u32),
         &(p.period_secs as u64),
+        &None,
+        &0,
+        &false,
+        &false,
+        &0,
     );
     let id = match created {
         Ok(Ok(id)) => id,
@@ -101,7 +106,7 @@ fuzz_target!(|input: Input| {
             Op::Contribute(i) => {
                 expect_ok_or_contract_error!(client.try_contribute(&id, who(*i)))
             }
-            Op::Settle => expect_ok_or_contract_error!(client.try_settle_cycle(&id)),
+            Op::Settle => expect_ok_or_contract_error!(client.try_settle_cycle(&id, &actors[0])),
             Op::PastDeadline => {
                 let deadline = client.cycle_deadline(&id);
                 env.ledger().with_mut(|l| l.timestamp = deadline + 1);

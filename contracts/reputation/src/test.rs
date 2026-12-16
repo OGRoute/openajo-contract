@@ -400,8 +400,7 @@ fn reading_a_record_refreshes_its_long_ttl() {
     client.report_completion(&reporter, &member, &1);
 
     let key = crate::types::DataKey::RepV2(member.clone());
-    let initial_ttl =
-        env.as_contract(&client.address, || env.storage().persistent().get_ttl(&key));
+    let initial_ttl = env.as_contract(&client.address, || env.storage().persistent().get_ttl(&key));
     assert!(
         initial_ttl >= ttl_helpers::LONG_TTL_EXTEND,
         "record should start with the long TTL, got {initial_ttl}"
@@ -410,13 +409,11 @@ fn reading_a_record_refreshes_its_long_ttl() {
 
     env.ledger()
         .with_mut(|l| l.sequence_number = original_expiry - 1);
-    let remaining =
-        env.as_contract(&client.address, || env.storage().persistent().get_ttl(&key));
+    let remaining = env.as_contract(&client.address, || env.storage().persistent().get_ttl(&key));
     assert_eq!(remaining, 1);
     assert_eq!(client.get_reputation(&member).completed, 1);
 
-    let refreshed =
-        env.as_contract(&client.address, || env.storage().persistent().get_ttl(&key));
+    let refreshed = env.as_contract(&client.address, || env.storage().persistent().get_ttl(&key));
     assert!(
         refreshed >= ttl_helpers::LONG_TTL_EXTEND,
         "read should refresh to the long window, got {refreshed}"
@@ -448,9 +445,12 @@ fn get_reputations_preserves_order_and_fills_unknowns_with_zero() {
     let members = vec![&env, a.clone(), b.clone(), c.clone()];
     let result = client.get_reputations(&members);
 
-    assert_eq!(result.get(0).unwrap(), Reputation { completed: 2, defaulted: 0 });
-    assert_eq!(result.get(1).unwrap(), Reputation { completed: 0, defaulted: 1 });
-    assert_eq!(result.get(2).unwrap(), Reputation { completed: 0, defaulted: 0 });
+    let rep = result.get(0).unwrap();
+    assert_eq!((rep.completed, rep.defaulted), (2, 0));
+    let rep = result.get(1).unwrap();
+    assert_eq!((rep.completed, rep.defaulted), (0, 1));
+    let rep = result.get(2).unwrap();
+    assert_eq!((rep.completed, rep.defaulted), (0, 0));
 }
 
 #[test]
@@ -629,7 +629,10 @@ fn latest_timestamp_overwrites_earlier_one() {
     env.ledger().with_mut(|l| l.timestamp = 2_000);
     client.report_completion(&reporter, &member, &CTX);
 
-    assert_eq!(client.get_reputation(&member).last_completed_at, Some(2_000));
+    assert_eq!(
+        client.get_reputation(&member).last_completed_at,
+        Some(2_000)
+    );
 }
 
 #[test]
