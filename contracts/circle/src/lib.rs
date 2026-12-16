@@ -437,23 +437,35 @@ impl CircleContract {
 
     // ---- Views ------------------------------------------------------------
 
+    /// Anyone: returns the full record of a circle.
+    /// Panics `NotFound` if the circle does not exist.
     pub fn get_circle(env: Env, circle_id: u32) -> Circle {
         storage::read_circle(&env, circle_id)
     }
 
+    /// Anyone: returns the circle's members in default payout order (join
+    /// order, unless shuffled at activation or changed by `swap_positions`).
+    /// Panics `NotFound` if the circle does not exist.
     pub fn get_members(env: Env, circle_id: u32) -> Vec<Address> {
         storage::read_members(&env, circle_id)
     }
 
+    /// Anyone: returns a member's remaining deposit, payout and default status.
+    /// Panics `NotMember` if `member` is not in the circle.
     pub fn get_member(env: Env, circle_id: u32, member: Address) -> MemberState {
         storage::read_member(&env, circle_id, &member)
     }
 
+    /// Anyone: returns the Unix timestamp (seconds) at which the current cycle
+    /// ends, not counting the circle's grace period. Only meaningful once the
+    /// circle is Active. Panics `NotFound` if the circle does not exist.
     pub fn cycle_deadline(env: Env, circle_id: u32) -> u64 {
         let circle = storage::read_circle(&env, circle_id);
         circle.started_at + (circle.current_cycle as u64 + 1) * circle.period_secs
     }
 
+    /// Anyone: returns how many circles were ever created. Ids run from 0 to
+    /// `total_circles - 1`.
     pub fn total_circles(env: Env) -> u32 {
         env.storage().instance().get(&DataKey::Count).unwrap_or(0)
     }
