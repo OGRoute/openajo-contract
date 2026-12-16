@@ -7,7 +7,7 @@ use soroban_sdk::{panic_with_error, vec, Address, Env, Vec};
 
 use crate::errors::Error;
 use crate::types::{CircleStatus, DataKey, GlobalConfig};
-use crate::ReputationClient;
+use crate::{ReputationClient, BPS_DENOMINATOR};
 
 /// Settle a due cycle, optionally rewarding `keeper` from slashed funds.
 ///
@@ -98,7 +98,8 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     // 2) Compute keeper reward from this cycle's slashes only — never from
     //    contributions. The reward is deducted from the pot before payout.
     let slash_this_cycle = circle.slashed_total - old_slashed_total;
-    let keeper_reward = (slash_this_cycle * circle.keeper_reward_bps as i128) / 10_000;
+    let keeper_reward =
+        (slash_this_cycle * circle.keeper_reward_bps as i128) / BPS_DENOMINATOR as i128;
 
     // 3) Find the first recipient in payout order: custom order if set,
     //    otherwise join order (the members list). The protocol fee is
@@ -123,7 +124,7 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
             }
             // Deduct protocol fee from the net pot after keeper.
             let fee = if config.fee_bps > 0 {
-                (pot - keeper_reward) * config.fee_bps as i128 / 10_000
+                (pot - keeper_reward) * config.fee_bps as i128 / BPS_DENOMINATOR as i128
             } else {
                 0
             };

@@ -36,6 +36,9 @@ pub const MAX_PAGE_SIZE: u32 = 50;
 /// period_secs`, so this is also the shortest time members get to contribute.
 pub const MIN_PERIOD_SECS: u64 = 3600;
 
+/// Basis points in a whole (100 %): the divisor for every `*_bps` rate.
+pub const BPS_DENOMINATOR: u32 = 10_000;
+
 /// Hard cap on the protocol fee: 10 % (1 000 basis points).
 pub const MAX_FEE_BPS: u32 = 1_000;
 

@@ -25,6 +25,9 @@ use types::{DataKey, Reputation, ReputationV1};
 /// Maximum number of members accepted by `get_reputations`.
 const MAX_BATCH: u32 = 50;
 
+/// Basis points in a whole (100 %): the score of a member with no defaults.
+pub const BPS_DENOMINATOR: u32 = 10_000;
+
 #[contract]
 pub struct ReputationContract;
 
@@ -112,7 +115,7 @@ impl ReputationContract {
 
     /// Anyone: a member's normalized reputation score in basis points (0–10 000).
     ///
-    /// Returns `completed * 10_000 / (completed + defaulted)`.
+    /// Returns `completed * BPS_DENOMINATOR / (completed + defaulted)`.
     /// Returns 0 for a member with no history.
     pub fn score(env: Env, member: Address) -> u32 {
         let rep = Self::get_reputation(env, member);
@@ -120,7 +123,7 @@ impl ReputationContract {
         if total == 0 {
             return 0;
         }
-        ((rep.completed as u64) * 10_000 / total) as u32
+        ((rep.completed as u64) * BPS_DENOMINATOR as u64 / total) as u32
     }
 
     /// Anyone: a member's cross-circle history; zeroes if unknown.
