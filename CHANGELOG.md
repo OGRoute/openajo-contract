@@ -15,6 +15,23 @@ here without a version bump.
 
 ### Added
 
+- `scripts/check-public-docs.sh` fails when a `pub fn` in a crate's `lib.rs`
+  has no doc comment. The five undocumented `circle` views are now documented.
+
+### Changed
+
+- `circle`: the protocol fee and keeper reward split is a pure, unit-tested
+  function, `settlement::apply_fees`. Amounts are unchanged.
+- `circle`, `reputation`: the basis-point divisor is the public constant
+  `BPS_DENOMINATOR` instead of `10_000` literals.
+
+### Fixed
+
+- The workspace compiles and its tests pass again after conflicting merges
+  duplicated `events::init` and spliced several tests together.
+
+### Added
+
 - `reputation`: `get_reputations(members: Vec<Address>) -> Vec<Reputation>` — batch
   view that returns reputations in the same order as the input, filling unknown
   addresses with zeroes. Capped at 50 members; exceeding the cap returns `Error::BatchTooLarge`.

@@ -12,8 +12,8 @@
 //!    deposits â€” every contribution collected has been paid out as the pot.
 //! 3. A terminal circle (completed or cancelled) leaves the contract empty.
 
-use crate::test::{
-    advance_past_deadline, create_full_circle, params, setup, Fixture, CONTRIB, DEPOSIT,
+use crate::test_utils::{
+    advance_past_deadline, create_full_circle, setup, Fixture, CONTRIB, DEPOSIT, PERIOD,
 };
 
 /// Total tokens held by the three members in the fixture.
@@ -161,6 +161,8 @@ fn supply_is_conserved_through_leaving_and_cancelling() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None,
+        &0,
         &false,
         &false,
         &0u32,
@@ -221,6 +223,8 @@ mod generated {
             &deposit,
             &(size as u32),
             &3600,
+            &None,
+            &0,
             &false,
             &false,
             &0u32,
