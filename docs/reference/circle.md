@@ -3,7 +3,8 @@
 The lifecycle contract. One instance manages many circles, each a `u32` id.
 
 Every function that moves funds or changes state requires `require_auth()` from
-the acting address, except `settle_cycle`, which is permissionless by design.
+the acting address, except `settle_cycle` and `settle_if_due`, which are
+permissionless by design.
 
 ## Admin
 
@@ -31,25 +32,33 @@ members cannot be slashed until the ledger timestamp is strictly later than
 `cycle_deadline + grace_secs`. Fully paid cycles may still settle immediately.
 Members may contribute during the grace period until settlement occurs.
 
-`CircleParams` is a struct of `token`, `contribution`, `deposit`, `size` and
-`period_secs`, so new circle settings can be added without growing the argument
-list. Requires `creator` auth. Reverts `BadParams` unless:
+`CircleParams` is a struct of `token`, `contribution`, `deposit`, `size`,
+`period_secs` and `max_misses`, so new circle settings can be added without
+growing the argument list; `create_circle_with_params(creator, params)` takes
+it. Requires `creator` auth. Reverts `BadParams` unless:
 
 | Parameter | Rule |
 | --- | --- |
-| `contribution` | `> 0`, raw token units |
+| `contribution` | `> 0` and `>= config.min_contribution` (see `set_min_contribution`), raw token units |
 | `deposit` | `>= 0` (may be `0`; see [deposits](../design/deposits-and-default.md)) |
-| `size` | `>= 2` |
+| `size` | `>= 2` and `<= MAX_CIRCLE_SIZE` (`500`) |
 | `period_secs` | `>= MIN_PERIOD_SECS` (`3600`, one hour) |
 | `grace_secs` | Any `u64` value for `create_circle_with_grace`; `0` for `create_circle` |
+| `max_misses` | Any `u32`; `0` (no limit) except through `create_circle_with_params` |
 
 `token` is the SAC address of the asset the circle runs in.
 
-> ℹ️ **Note**
->
-> There is currently no upper bound on `size`. A very large circle can exceed the
-> settlement resource budget — [issue #1](https://github.com/OGRoute/openajo-contract/issues/1)
-> and [issue #2](https://github.com/OGRoute/openajo-contract/issues/2).
+`MAX_CIRCLE_SIZE` exists because `settle_cycle` walks every member several
+times, so its cost grows with the circle; the cap keeps one settlement inside
+Stellar's per-transaction resource limits.
+
+`max_misses` is the number of missed cycles after which `settle_cycle` exits a
+member: after that cycle's slash, what is left of their deposit is returned,
+they are marked `exited`, a `circle`/`exited` event is emitted and a default is
+reported to `reputation`. An exited member is out of the rotation like a
+defaulted one. If the miss that reaches the limit also exhausts the deposit,
+the member defaults instead (there is nothing left to return). `0` means no
+limit.
 
 ### `join(circle_id, member)`
 
@@ -94,7 +103,8 @@ Reverts: `NotCreator`, `BadStatus`.
 
 Pays this cycle's `contribution` into escrow. Requires `member` auth.
 
-Reverts: `BadStatus` (not `Active`), `NotMember`, `Defaulted`, `AlreadyPaid`.
+Reverts: `BadStatus` (not `Active`), `NotMember`, `Defaulted`, `Exited`,
+`AlreadyPaid`.
 
 ### `settle_cycle(circle_id)`
 
@@ -109,11 +119,32 @@ pays the fee and nothing more. When it reports outcomes to `reputation` it signs
 as the circle contract itself and passes the circle id as the report `context`
 (see [reputation](reputation.md)).
 
+### `settle_if_due(circle_id, keeper) -> bool`
+
+**Permissionless**, for circles created with `auto_settle = true`; meant for a
+keeper bot to call on a schedule. If the circle is `Active`, has
+`auto_settle = true` and its cycle is due by the same rule as `settle_cycle`
+(everyone active has paid, or the deadline plus grace has passed), it settles
+exactly as `settle_cycle` does, with the same events and keeper reward to
+`keeper`, and returns `true`. Otherwise it returns `false` and changes nothing:
+it never reverts `BadStatus` or `NotDue`.
+
+Reverts: `NotFound` (unknown circle id).
+
 ### `set_open_circle_cap(cap)`
 
 Admin only: sets the cap on the number of `Open` circles a single creator may
 have at once. `u32::MAX` means no cap (the initialization default). Requires
 `config.admin` auth.
+
+### `set_min_contribution(amount)`
+
+Admin only: sets `config.min_contribution`, the smallest `contribution` a new
+circle may have, so circles of dust amounts cannot inflate ledger state. `0`
+means no floor (the initialization default). Circles that already exist are not
+affected. Requires `config.admin` auth.
+
+Reverts: `BadParams` (negative `amount`).
 
 ## Authorization, precisely
 
@@ -135,7 +166,9 @@ sub-invocations under the signer's entry.
 | `cancel(circle_id, creator)` | `creator` | `[creator, { contract_fn { this, `cancel`, [...] } }]`; plus one refund transfer sub-invocation per member |
 | `contribute(circle_id, member)` | `member` | `[member, { contract_fn { this, `contribute`, [...] } }]`; plus a token `transfer` sub-invocation |
 | `settle_cycle(circle_id)` | nobody — permissionless | none; the invoker only pays the fee |
+| `settle_if_due(circle_id, keeper)` | nobody — permissionless | none; the invoker only pays the fee |
 | `set_open_circle_cap(cap)` | `config.admin` | `[admin, { contract_fn { this, `set_open_circle_cap`, [cap] } }]` |
+| `set_min_contribution(amount)` | `config.admin` | `[admin, { contract_fn { this, `set_min_contribution`, [amount] } }]` |
 | `get_*` views | none — read-only simulations | none |
 
 `settle_cycle` also invokes `reputation::report_completion` /
@@ -160,7 +193,7 @@ indexer.
 | --- | --- |
 | `get_circle(circle_id) -> Circle` | Full circle record. Reverts `NotFound`. |
 | `get_members(circle_id) -> Vec<Address>` | Members in join order (= payout order). |
-| `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`. |
+| `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`, `misses`, `exited`. |
 | `cycle_deadline(circle_id) -> u64` | Unix seconds by which the current cycle must settle. |
 | `total_circles() -> u32` | Count of circles ever created. Ids are `0 .. total-1`. |
 
@@ -187,6 +220,8 @@ struct MemberState {
     deposit_remaining: i128,
     received: bool,
     defaulted: bool,
+    misses: u32,           // cycles missed at settlement
+    exited: bool,          // exited after reaching the circle's max_misses
 }
 ```
 

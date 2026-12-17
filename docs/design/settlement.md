@@ -13,7 +13,8 @@ Settlement is allowed once either condition holds:
 * the **deadline and grace period have passed**:
   `now > started_at + (cycle + 1) × period_secs + grace_secs`.
 
-If neither is true, the call reverts with `NotDue`. This is what lets an
+If neither is true, the call reverts with `NotDue`. `settle_if_due` applies the
+same rule (for `auto_settle` circles) but returns `false` instead of reverting. This is what lets an
 honest circle settle early the instant everyone has contributed, while giving
 unpaid members the configured grace period to contribute before slashing. A
 member may still contribute during this period, up until settlement occurs.
@@ -33,6 +34,11 @@ For each active (non-defaulted) member:
   into the pot, emits `slash`, and if the slash fell short of the contribution,
   marks them `defaulted`, emits `default`, and reports the default to
   `reputation`. See [Deposits, slashing & default](deposits-and-default.md).
+  Each miss also increments the member's `misses`. If the circle sets
+  `max_misses` and the member has now reached it (without defaulting), the rest
+  of their deposit is returned, they are marked `exited`, `exited` is emitted
+  and a default is reported to `reputation`. Exited members are skipped from
+  here on exactly like defaulted ones.
 
 ### 2. Pay the recipient
 

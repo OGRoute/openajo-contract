@@ -23,8 +23,9 @@ map against these numbers.
 | 9 | `Defaulted` | The member has defaulted and cannot contribute |
 | 10 | `NotDue` | `settle_cycle` called before the cycle is due |
 | 11 | `IsCreator` | The creator tried to `leave` or `remove_member` themselves (must `cancel`) |
-| 12 | `BadParams` | Invalid `create_circle` parameters |
+| 12 | `BadParams` | Invalid `create_circle` parameters (including `size > MAX_CIRCLE_SIZE` and `contribution` below `config.min_contribution`), or a negative `set_min_contribution` amount |
 | 13 | `NotCreator` | A non-creator tried a creator-only action |
+| 19 | `Exited` | The member was exited after reaching the circle's `max_misses` and cannot contribute or hold a payout position |
 
 ## `reputation`
 

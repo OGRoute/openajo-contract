@@ -31,6 +31,10 @@ pub struct GlobalConfig {
     pub fee_bps: u32,
     /// Recipient of the protocol fee. Only meaningful when fee_bps > 0.
     pub fee_recipient: Address,
+    /// Smallest `contribution` `create_circle` accepts, raw token units.
+    /// 0 = no floor (the initialization default). Set by the admin with
+    /// `set_min_contribution`.
+    pub min_contribution: i128,
 }
 
 #[contracttype]
@@ -84,6 +88,11 @@ pub struct Circle {
     /// Fraction of the slashed amount paid to the settlement caller as a
     /// keeper incentive, expressed in basis points (100 = 1 %). 0 disables.
     pub keeper_reward_bps: u32,
+    /// Missed cycles after which a member is exited from the circle by
+    /// `settle_cycle`, with what is left of their deposit returned. 0 means
+    /// no limit: a member stays until their deposit can no longer cover a
+    /// miss, then defaults.
+    pub max_misses: u32,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -96,6 +105,8 @@ pub struct CircleParams {
     pub deposit: i128,
     pub size: u32,
     pub period_secs: u64,
+    /// See [`Circle::max_misses`]. 0 = no limit.
+    pub max_misses: u32,
 }
 
 #[contracttype]
@@ -104,6 +115,12 @@ pub struct MemberState {
     pub deposit_remaining: i128,
     pub received: bool,
     pub defaulted: bool,
+    /// Cycles this member has failed to contribute to by settlement.
+    pub misses: u32,
+    /// Set when the member reached the circle's `max_misses` and was exited
+    /// by `settle_cycle`. An exited member is out of the rotation like a
+    /// defaulted one, but had what was left of their deposit returned.
+    pub exited: bool,
 }
 
 impl MemberState {
@@ -113,6 +130,14 @@ impl MemberState {
             deposit_remaining: deposit,
             received: false,
             defaulted: false,
+            misses: 0,
+            exited: false,
         }
+    }
+
+    /// Still in the rotation: neither defaulted nor exited. Only active
+    /// members contribute, are slashed, or receive the pot.
+    pub fn is_active(&self) -> bool {
+        !self.defaulted && !self.exited
     }
 }

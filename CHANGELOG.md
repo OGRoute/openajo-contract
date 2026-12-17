@@ -15,6 +15,24 @@ here without a version bump.
 
 ### Added
 
+- **Interface change.** `circle`: `settle_if_due(circle_id, keeper) -> bool`, a
+  permissionless crank for `auto_settle` circles. It settles exactly like
+  `settle_cycle` (same events, same keeper reward) when the cycle is due, and
+  otherwise returns `false` without reverting. `settle_cycle` and
+  `settle_if_due` share one due rule (`settlement::cycle_is_due`). (#232)
+- **Interface change.** `circle`: `MAX_CIRCLE_SIZE = 500`. `create_circle*`
+  reverts `BadParams` for a larger `size`, so one settlement stays within
+  Stellar resource limits. (#231)
+- **Interface change.** `circle`: admin-only `set_min_contribution(amount)` and
+  `GlobalConfig.min_contribution` (default `0`, no floor). `create_circle*`
+  reverts `BadParams` for a `contribution` below it; a negative amount reverts
+  `BadParams`. (#230)
+- **Interface change.** `circle`: `max_misses` on `CircleParams` and `Circle`
+  (`0` = no limit), and `misses` / `exited` on `MemberState`. When a member's
+  misses reach the limit, `settle_cycle` returns the rest of their deposit after
+  that cycle's slash, marks them exited, emits `circle`/`exited` with
+  `(id, member, refund)` and reports a default. New error `Exited (19)`. (#229)
+
 - `reputation`: `get_reputations(members: Vec<Address>) -> Vec<Reputation>` — batch
   view that returns reputations in the same order as the input, filling unknown
   addresses with zeroes. Capped at 50 members; exceeding the cap returns `Error::BatchTooLarge`.

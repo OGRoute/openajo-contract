@@ -69,6 +69,7 @@ pub(crate) fn params(token: &Address, size: u32) -> CircleParams {
         deposit: DEPOSIT,
         size,
         period_secs: PERIOD,
+        max_misses: 0,
     }
 }
 

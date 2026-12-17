@@ -25,4 +25,6 @@ pub enum Error {
     /// set_fee called with fee_bps above MAX_FEE_BPS.
     FeeTooHigh = 17,
     BadOrder = 18,
+    /// The member was exited after reaching the circle's `max_misses`.
+    Exited = 19,
 }

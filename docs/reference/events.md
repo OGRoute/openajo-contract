@@ -27,6 +27,7 @@ Topic namespace: `circle`.
 | `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes |
 | `slash` | `(id: u32, member: Address, amount: i128)` | A deposit is slashed to cover a miss |
 | `default` | `(id: u32, member: Address)` | A member's bond ran short and they defaulted |
+| `exited` | `(id: u32, member: Address, refund: i128)` | `settle_cycle` exited a member who reached the circle's `max_misses`, returning `refund` of their deposit |
 | `payout` | `(id: u32, recipient: Address, amount: i128, cycle: u32)` | The pot is paid out |
 | `complete` | `id: u32` | The circle completes |
 | `cancel` | `id: u32` | An open circle is cancelled |

@@ -71,6 +71,16 @@ pub fn defaulted(env: &Env, id: u32, member: &Address) {
     );
 }
 
+/// Emitted when `settle_cycle` exits a member who reached the circle's
+/// `max_misses`, with the deposit returned to them. Distinct from the
+/// creator's `remove` and from `default`.
+pub fn exited(env: &Env, id: u32, member: &Address, refund: i128) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("exited")),
+        (id, member.clone(), refund),
+    );
+}
+
 pub fn payout(env: &Env, id: u32, recipient: &Address, amount: i128, cycle: u32, fee: i128) {
     env.events().publish(
         (symbol_short!("circle"), symbol_short!("payout")),

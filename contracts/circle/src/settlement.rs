@@ -6,8 +6,31 @@ use soroban_sdk::token;
 use soroban_sdk::{panic_with_error, vec, Address, Env, Vec};
 
 use crate::errors::Error;
-use crate::types::{CircleStatus, DataKey, GlobalConfig};
+use crate::types::{Circle, CircleStatus, DataKey, GlobalConfig};
 use crate::ReputationClient;
+
+/// Whether the current cycle of an `Active` circle may be settled now: every
+/// active member has paid, or the cycle deadline plus the circle's grace
+/// period has passed. This is the one rule both `settle_cycle` and
+/// `settle_if_due` apply.
+pub fn cycle_is_due(env: &Env, circle_id: u32, circle: &Circle) -> bool {
+    let cycle = circle.current_cycle;
+    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+    // Missed contributions get the configured grace period before they can
+    // be slashed.
+    if env.ledger().timestamp() > deadline.saturating_add(circle.grace_secs) {
+        return true;
+    }
+    // Before that, only a fully paid cycle settles.
+    let members = crate::storage::read_members(env, circle_id);
+    for m in members.iter() {
+        let st = crate::storage::read_member(env, circle_id, &m);
+        if st.is_active() && !crate::storage::is_paid(env, circle_id, cycle, &m) {
+            return false;
+        }
+    }
+    true
+}
 
 /// Settle a due cycle, optionally rewarding `keeper` from slashed funds.
 ///
@@ -15,35 +38,43 @@ use crate::ReputationClient;
 /// `keeper_reward_bps` is non-zero and there are slashes this cycle, `keeper`
 /// receives that fraction of the slashed amount before the pot is paid out.
 /// No auth is required from `keeper`.
+///
+/// Panics `BadStatus` unless the circle is `Active`, and `NotDue` unless
+/// [`cycle_is_due`].
 pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
-    let mut circle = crate::storage::read_circle(&env, circle_id);
+    let circle = crate::storage::read_circle(&env, circle_id);
     if circle.status != CircleStatus::Active {
         panic_with_error!(&env, Error::BadStatus);
     }
+    if !cycle_is_due(&env, circle_id, &circle) {
+        panic_with_error!(&env, Error::NotDue);
+    }
+    settle_due_cycle(env, circle_id, circle, keeper);
+}
+
+/// Settle the current cycle of an `Active` circle `auto_settle` opted into,
+/// if it is due. Returns `false`, changing nothing, when the circle is not
+/// `Active`, has `auto_settle = false`, or the cycle is not yet due.
+/// Otherwise settles exactly as [`settle_cycle`], with the same events, and
+/// returns `true`.
+pub fn settle_if_due(env: Env, circle_id: u32, keeper: Address) -> bool {
+    let circle = crate::storage::read_circle(&env, circle_id);
+    if circle.status != CircleStatus::Active
+        || !circle.auto_settle
+        || !cycle_is_due(&env, circle_id, &circle)
+    {
+        return false;
+    }
+    settle_due_cycle(env, circle_id, circle, keeper);
+    true
+}
+
+/// The settlement itself. The caller has checked the circle is `Active` and
+/// [`cycle_is_due`].
+fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Address) {
     let members = crate::storage::read_members(&env, circle_id);
     let cycle = circle.current_cycle;
     let now = env.ledger().timestamp();
-    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
-
-    // Fully paid cycles settle immediately; missed contributions get the
-    // configured grace period before they can be slashed.
-    let mut all_paid = true;
-    for m in members.iter() {
-        let st = crate::storage::read_member(&env, circle_id, &m);
-        if st.defaulted {
-            continue;
-        }
-        if !crate::storage::is_paid(&env, circle_id, cycle, &m) {
-            all_paid = false;
-            break;
-        }
-    }
-    crate::validation::validate_cycle_due(
-        all_paid,
-        now,
-        deadline.saturating_add(circle.grace_secs),
-        &env,
-    );
 
     let config: GlobalConfig = crate::storage::read_config(&env);
     let tok = token::Client::new(&env, &circle.token);
@@ -61,13 +92,14 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let mut cycle_slashed: i128 = 0;
     for m in members.iter() {
         let mut st = crate::storage::read_member(&env, circle_id, &m);
-        if st.defaulted {
+        if !st.is_active() {
             continue;
         }
         if crate::storage::is_paid(&env, circle_id, cycle, &m) {
             pot += circle.contribution;
             payers.push_back(m.clone());
         } else {
+            st.misses += 1;
             let slash = min(st.deposit_remaining, circle.contribution);
             if slash > 0 {
                 st.deposit_remaining -= slash;
@@ -81,6 +113,19 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
             if slash < circle.contribution {
                 st.defaulted = true;
                 crate::events::defaulted(&env, circle_id, &m);
+                rep.report_default(&this, &m, &(circle_id as u64));
+            } else if circle.max_misses > 0 && st.misses >= circle.max_misses {
+                // Reached the circle's miss limit with deposit left: exit the
+                // member after this cycle's slash and return the rest of the
+                // deposit. The misses are still reported, so the limit is not
+                // a way around reputation.
+                let refund = st.deposit_remaining;
+                if refund > 0 {
+                    tok.transfer(&this, &m, &refund);
+                    st.deposit_remaining = 0;
+                }
+                st.exited = true;
+                crate::events::exited(&env, circle_id, &m, refund);
                 rep.report_default(&this, &m, &(circle_id as u64));
             }
             crate::storage::write_member(&env, circle_id, &m, &st);
@@ -108,7 +153,7 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let mut recipient: Option<Address> = None;
     for m in order.iter() {
         let st = crate::storage::read_member(&env, circle_id, &m);
-        if !st.received && !st.defaulted {
+        if !st.received && st.is_active() {
             recipient = Some(m);
             break;
         }
@@ -188,7 +233,7 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let mut done = true;
     for m in members.iter() {
         let st = crate::storage::read_member(&env, circle_id, &m);
-        if !st.defaulted && !st.received {
+        if st.is_active() && !st.received {
             done = false;
             break;
         }
@@ -198,7 +243,7 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
         circle.ended_at = now;
         for m in members.iter() {
             let mut st = crate::storage::read_member(&env, circle_id, &m);
-            if !st.defaulted {
+            if st.is_active() {
                 if st.deposit_remaining > 0 {
                     tok.transfer(&this, &m, &st.deposit_remaining);
                     st.deposit_remaining = 0;

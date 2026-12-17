@@ -2479,6 +2479,8 @@ fn member_state(deposit_remaining: i128, received: bool, defaulted: bool) -> Mem
         deposit_remaining,
         received,
         defaulted,
+        misses: 0,
+        exited: false,
     }
 }
 
@@ -2580,7 +2582,11 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(
         f.client.get_member(&id, c),
-        member_state(DEPOSIT - CONTRIB, false, false)
+        // c missed cycle 0.
+        MemberState {
+            misses: 1,
+            ..member_state(DEPOSIT - CONTRIB, false, false)
+        }
     );
 
     // Settle cycle 1 early, everyone paid: b receives.
@@ -2600,7 +2606,11 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(
         f.client.get_member(&id, c),
-        member_state(DEPOSIT - CONTRIB, false, false)
+        // c missed cycle 0.
+        MemberState {
+            misses: 1,
+            ..member_state(DEPOSIT - CONTRIB, false, false)
+        }
     );
 
     // Complete: c receives the last pot, deposits are returned, the cycle
@@ -2623,7 +2633,14 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(f.client.get_members(&id), all);
     for m in f.members.iter() {
-        assert_eq!(f.client.get_member(&id, m), member_state(0, true, false));
+        let misses = u32::from(m == c);
+        assert_eq!(
+            f.client.get_member(&id, m),
+            MemberState {
+                misses,
+                ..member_state(0, true, false)
+            }
+        );
     }
     assert_eq!(f.token.balance(&f.client.address), 0);
 }

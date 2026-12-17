@@ -4,10 +4,10 @@ use soroban_sdk::{panic_with_error, Env};
 
 use crate::errors::Error;
 use crate::types::{Circle, CircleStatus};
-use crate::MIN_PERIOD_SECS;
+use crate::{MAX_CIRCLE_SIZE, MIN_PERIOD_SECS};
 
-/// Validate circle creation parameters; `period_secs` must be at least
-/// [`MIN_PERIOD_SECS`].
+/// Validate circle creation parameters; `size` must be between 2 and
+/// [`MAX_CIRCLE_SIZE`] and `period_secs` at least [`MIN_PERIOD_SECS`].
 pub fn validate_create_params(
     contribution: i128,
     deposit: i128,
@@ -15,7 +15,19 @@ pub fn validate_create_params(
     period_secs: u64,
     env: &Env,
 ) {
-    if contribution <= 0 || deposit < 0 || size < 2 || period_secs < MIN_PERIOD_SECS {
+    if contribution <= 0
+        || deposit < 0
+        || !(2..=MAX_CIRCLE_SIZE).contains(&size)
+        || period_secs < MIN_PERIOD_SECS
+    {
+        panic_with_error!(env, Error::BadParams);
+    }
+}
+
+/// Validate `contribution` against the admin-set global floor. A floor of 0
+/// accepts any positive contribution.
+pub fn validate_min_contribution(contribution: i128, min_contribution: i128, env: &Env) {
+    if contribution < min_contribution {
         panic_with_error!(env, Error::BadParams);
     }
 }
@@ -66,10 +78,14 @@ pub fn validate_not_full(members: &soroban_sdk::Vec<soroban_sdk::Address>, size:
     }
 }
 
-/// Validate that a member has not defaulted.
-pub fn validate_not_defaulted(state: &crate::types::MemberState, env: &Env) {
+/// Validate that a member is still in the rotation: not defaulted and not
+/// exited.
+pub fn validate_active_member(state: &crate::types::MemberState, env: &Env) {
     if state.defaulted {
         panic_with_error!(env, Error::Defaulted);
+    }
+    if state.exited {
+        panic_with_error!(env, Error::Exited);
     }
 }
 
@@ -77,12 +93,5 @@ pub fn validate_not_defaulted(state: &crate::types::MemberState, env: &Env) {
 pub fn validate_not_paid(paid: bool, env: &Env) {
     if paid {
         panic_with_error!(env, Error::AlreadyPaid);
-    }
-}
-
-/// Validate that a cycle is due for settlement.
-pub fn validate_cycle_due(all_paid: bool, now: u64, deadline: u64, env: &Env) {
-    if !all_paid && now <= deadline {
-        panic_with_error!(env, Error::NotDue);
     }
 }

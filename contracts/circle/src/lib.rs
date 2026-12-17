@@ -7,6 +7,8 @@
 //! pot to each member in join order, one cycle at a time. Missed contributions
 //! are slashed from the member's deposit; a deposit that cannot cover a miss
 //! marks the member defaulted (skipped in rotation, reported to `reputation`).
+//! A circle may also set `max_misses`, after which a member is exited with
+//! what is left of their deposit instead of staying until they default.
 
 #[cfg(test)]
 extern crate std;
@@ -35,6 +37,13 @@ pub const MAX_PAGE_SIZE: u32 = 50;
 /// The settlement deadline of every cycle is `started_at + (cycle + 1) *
 /// period_secs`, so this is also the shortest time members get to contribute.
 pub const MIN_PERIOD_SECS: u64 = 3600;
+
+/// Largest `size` a circle may have.
+///
+/// `settle_cycle` walks every member several times, so its cost grows with
+/// the circle. This keeps one settlement inside Stellar's per-transaction
+/// resource limits. `create_circle` reverts with `BadParams` above it.
+pub const MAX_CIRCLE_SIZE: u32 = 500;
 
 /// Hard cap on the protocol fee: 10 % (1 000 basis points).
 pub const MAX_FEE_BPS: u32 = 1_000;
@@ -67,6 +76,7 @@ impl CircleContract {
                 open_circle_cap: u32::MAX,
                 fee_bps: 0,
                 fee_recipient: admin.clone(),
+                min_contribution: 0,
             },
         );
         env.storage().instance().set(&DataKey::Count, &0u32);
@@ -81,6 +91,22 @@ impl CircleContract {
         let mut config: GlobalConfig = storage::read_config(&env);
         config.admin.require_auth();
         config.open_circle_cap = cap;
+        env.storage().instance().set(&DataKey::Config, &config);
+        extend_instance(&env);
+    }
+
+    /// Admin only: sets the smallest per-cycle `contribution` a new circle may
+    /// have, in raw token units, so circles of dust amounts cannot fill the
+    /// ledger. 0 means no floor (the initialization default). Existing
+    /// circles are not affected. Panics `BadParams` when `amount` is
+    /// negative. Requires `config.admin` auth.
+    pub fn set_min_contribution(env: Env, amount: i128) {
+        let mut config: GlobalConfig = storage::read_config(&env);
+        config.admin.require_auth();
+        if amount < 0 {
+            panic_with_error!(&env, Error::BadParams);
+        }
+        config.min_contribution = amount;
         env.storage().instance().set(&DataKey::Config, &config);
         extend_instance(&env);
     }
@@ -115,6 +141,7 @@ impl CircleContract {
             auto_settle,
             randomize_order,
             keeper_reward_bps,
+            0,
         )
     }
 
@@ -149,10 +176,12 @@ impl CircleContract {
             auto_settle,
             randomize_order,
             keeper_reward_bps,
+            0,
         )
     }
 
-    /// Creator only: open a new circle using a [`CircleParams`] bundle.
+    /// Creator only: open a new circle using a [`CircleParams`] bundle. This is
+    /// the way to set `max_misses`.
     pub fn create_circle_with_params(env: Env, creator: Address, params: CircleParams) -> u32 {
         create_circle_inner(
             env,
@@ -168,6 +197,7 @@ impl CircleContract {
             false,
             false,
             0,
+            params.max_misses,
         )
     }
 
@@ -323,7 +353,7 @@ impl CircleContract {
             panic_with_error!(&env, Error::NotStarted);
         }
         let state = storage::read_member(&env, circle_id, &member);
-        validation::validate_not_defaulted(&state, &env);
+        validation::validate_active_member(&state, &env);
         let key = DataKey::Paid(circle_id, circle.current_cycle, member.clone());
         let paid = env.storage().temporary().get(&key).unwrap_or(false);
         validation::validate_not_paid(paid, &env);
@@ -342,7 +372,7 @@ impl CircleContract {
             let mut all_active_paid = true;
             for m in members.iter() {
                 let st = storage::read_member(&env, circle_id, &m);
-                if st.defaulted {
+                if !st.is_active() {
                     continue;
                 }
                 if !storage::is_paid(&env, circle_id, circle.current_cycle, &m) {
@@ -363,9 +393,20 @@ impl CircleContract {
         settlement::settle_cycle(env, circle_id, keeper);
     }
 
+    /// Permissionless crank for circles created with `auto_settle = true`,
+    /// meant for a keeper bot to call on a schedule. Settles the current
+    /// cycle exactly as `settle_cycle` would, with the same events and the
+    /// same keeper reward to `keeper`, and returns `true`. Returns `false`
+    /// and changes nothing when the circle is not `Active`, has
+    /// `auto_settle = false`, or the cycle is not yet due (unpaid members and
+    /// the deadline plus grace not yet passed). No auth is required.
+    pub fn settle_if_due(env: Env, circle_id: u32, keeper: Address) -> bool {
+        settlement::settle_if_due(env, circle_id, keeper)
+    }
+
     /// Creator only, before the first cycle settles: store a custom payout
     /// order that overrides the default join order. Requires auth from every
-    /// non-defaulted member so no single party can re-route payouts.
+    /// active member so no single party can re-route payouts.
     pub fn set_payout_order(env: Env, circle_id: u32, creator: Address, order: Vec<Address>) {
         creator.require_auth();
         let circle = storage::read_circle(&env, circle_id);
@@ -375,10 +416,10 @@ impl CircleContract {
             panic_with_error!(&env, Error::BadStatus);
         }
         let members = storage::read_members(&env, circle_id);
-        // Require every non-defaulted member to co-sign.
+        // Require every active member to co-sign.
         for m in members.iter() {
             let st = storage::read_member(&env, circle_id, &m);
-            if !st.defaulted {
+            if st.is_active() {
                 m.require_auth();
             }
         }
@@ -412,14 +453,14 @@ impl CircleContract {
     }
 
     /// Swap the payout positions of two members in an Open or Active circle.
-    /// Both members must auth. Neither may have already received a payout or
-    /// defaulted.
+    /// Both members must auth. Neither may have already received a payout,
+    /// defaulted or been exited.
     pub fn swap_positions(env: Env, circle_id: u32, a: Address, b: Address) {
         a.require_auth();
         b.require_auth();
         let st_a = storage::read_member(&env, circle_id, &a);
         let st_b = storage::read_member(&env, circle_id, &b);
-        if st_a.received || st_a.defaulted || st_b.received || st_b.defaulted {
+        if st_a.received || !st_a.is_active() || st_b.received || !st_b.is_active() {
             panic_with_error!(&env, Error::CannotSwap);
         }
         let mut members = storage::read_members(&env, circle_id);
@@ -481,18 +522,17 @@ impl CircleContract {
     /// Returns the 0-based cycle in which `member` is due to receive the payout.
     /// Defaulted members ahead of `member` in join order are skipped so their
     /// removed slot does not delay those behind them.
-    /// Panics `Defaulted` if `member` itself has defaulted.
+    /// Panics `Defaulted` if `member` itself has defaulted, `Exited` if they
+    /// were exited.
     /// Panics `NotMember` if `member` is not in the circle.
     pub fn payout_position(env: Env, circle_id: u32, member: Address) -> u32 {
         let members = storage::read_members(&env, circle_id);
         let member_state = storage::read_member(&env, circle_id, &member);
-        if member_state.defaulted {
-            panic_with_error!(&env, Error::Defaulted);
-        }
+        validation::validate_active_member(&member_state, &env);
         let mut pos = 0u32;
         for m in members.iter() {
             let state = storage::read_member(&env, circle_id, &m);
-            if !state.defaulted {
+            if state.is_active() {
                 if m == member {
                     return pos;
                 }
@@ -526,7 +566,8 @@ impl CircleContract {
     // ---- New views (#62 #63 #64 #65) --------------------------------------
 
     /// Returns the members who have not yet paid in the current cycle,
-    /// excluding any member who has defaulted (they can never pay again).
+    /// excluding any member who has defaulted or been exited (they can never
+    /// pay again).
     pub fn get_unpaid(env: Env, circle_id: u32) -> Vec<Address> {
         let circle = storage::read_circle(&env, circle_id);
         let members = storage::read_members(&env, circle_id);
@@ -534,21 +575,22 @@ impl CircleContract {
         let mut unpaid = vec![&env];
         for m in members.iter() {
             let st = storage::read_member(&env, circle_id, &m);
-            if !st.defaulted && !storage::is_paid(&env, circle_id, cycle, &m) {
+            if st.is_active() && !storage::is_paid(&env, circle_id, cycle, &m) {
                 unpaid.push_back(m);
             }
         }
         unpaid
     }
 
-    /// Returns the first member in join order who is active (not defaulted)
+    /// Returns the first member in join order who is active (not defaulted
+    /// or exited)
     /// and has not yet received the pot, or `None` when every active member
     /// has already been paid out.
     pub fn next_recipient(env: Env, circle_id: u32) -> Option<Address> {
         let members = storage::read_members(&env, circle_id);
         for m in members.iter() {
             let st = storage::read_member(&env, circle_id, &m);
-            if !st.received && !st.defaulted {
+            if !st.received && st.is_active() {
                 return Some(m);
             }
         }
@@ -572,7 +614,7 @@ impl CircleContract {
         }
         for m in members.iter() {
             let st = storage::read_member(&env, circle_id, &m);
-            if st.defaulted {
+            if !st.is_active() {
                 continue;
             }
             if !storage::is_paid(&env, circle_id, cycle, &m) {
@@ -585,7 +627,7 @@ impl CircleContract {
     /// Returns the pot that would be collected if `settle_cycle` ran right now:
     /// each active member's contribution when they have paid, or the slash
     /// amount (`min(deposit_remaining, contribution)`) when they have not.
-    /// Defaulted members do not contribute to the pot.
+    /// Defaulted and exited members do not contribute to the pot.
     pub fn pot_preview(env: Env, circle_id: u32) -> i128 {
         let circle = storage::read_circle(&env, circle_id);
         let members = storage::read_members(&env, circle_id);
@@ -593,7 +635,7 @@ impl CircleContract {
         let mut pot: i128 = 0;
         for m in members.iter() {
             let st = storage::read_member(&env, circle_id, &m);
-            if st.defaulted {
+            if !st.is_active() {
                 continue;
             }
             if storage::is_paid(&env, circle_id, cycle, &m) {
@@ -622,11 +664,13 @@ fn create_circle_inner(
     auto_settle: bool,
     randomize_order: bool,
     keeper_reward_bps: u32,
+    max_misses: u32,
 ) -> u32 {
     creator.require_auth();
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
 
     let config: GlobalConfig = storage::read_config(&env);
+    validation::validate_min_contribution(contribution, config.min_contribution, &env);
     let open_key = DataKey::OpenCircles(creator.clone());
     let open_count: u32 = env.storage().persistent().get(&open_key).unwrap_or(0);
     if open_count >= config.open_circle_cap {
@@ -661,19 +705,11 @@ fn create_circle_inner(
         auto_settle,
         randomize_order,
         keeper_reward_bps,
+        max_misses,
     };
     storage::write_circle(&env, id, &circle);
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
-    storage::write_member(
-        &env,
-        id,
-        &creator,
-        &MemberState {
-            deposit_remaining: deposit,
-            received: false,
-            defaulted: false,
-        },
-    );
+    storage::write_member(&env, id, &creator, &MemberState::new(deposit));
     env.storage().instance().set(&DataKey::Count, &(id + 1));
     env.storage().persistent().set(&open_key, &(open_count + 1));
     extend_persistent(&env, &open_key);
@@ -694,3 +730,5 @@ mod test_reputation;
 mod test_cost;
 
 mod test_views;
+
+mod test_limits;
