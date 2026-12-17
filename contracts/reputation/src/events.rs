@@ -24,6 +24,16 @@ pub fn reporter_set(env: &Env, reporter: &Address, allowed: bool) {
     );
 }
 
+/// Emitted when the admin changes the record TTL. `record_ttl_ledgers` is the
+/// new TTL applied to reputation records on write (`u32::MAX` = effectively
+/// permanent, subject to network clamping).
+pub fn record_ttl_set(env: &Env, record_ttl_ledgers: u32) {
+    env.events().publish(
+        (symbol_short!("rep"), symbol_short!("recordttl")),
+        record_ttl_ledgers,
+    );
+}
+
 pub fn completion(env: &Env, member: &Address, context: u64) {
     env.events().publish(
         (symbol_short!("rep"), symbol_short!("complete")),

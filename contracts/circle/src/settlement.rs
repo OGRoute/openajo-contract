@@ -193,6 +193,15 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
             let payout_pot = pot - keeper_reward - fee;
             if fee > 0 {
                 tok.transfer(&this, &config.fee_recipient, &fee);
+                // #261: accumulate the cumulative protocol fee counter.
+                let total: i128 = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::TotalFees)
+                    .unwrap_or(0);
+                env.storage()
+                    .instance()
+                    .set(&DataKey::TotalFees, &(total + fee));
             }
             if payout_pot > 0 {
                 tok.transfer(&this, &r, &payout_pot);

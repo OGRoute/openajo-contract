@@ -133,3 +133,29 @@ pub fn order_set(env: &Env, id: u32) {
     env.events()
         .publish((symbol_short!("circle"), symbol_short!("orderset")), id);
 }
+
+/// Emitted when the admin adds (`allowed = true`) or removes
+/// (`allowed = false`) a token from the allow-list (#260).
+pub fn token_allowed(env: &Env, token: &Address, allowed: bool) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("tokallow")),
+        (token.clone(), allowed),
+    );
+}
+
+/// Emitted when the admin enables or disables allow-list enforcement (#260).
+pub fn allowlist_set(env: &Env, enabled: bool) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("allowset")),
+        enabled,
+    );
+}
+
+/// Emitted when the admin resets the cumulative fee counter, with the
+/// recipient fees are streamed to and the total that was acknowledged (#261).
+pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("feewdraw")),
+        (recipient.clone(), amount),
+    );
+}

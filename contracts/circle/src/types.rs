@@ -22,6 +22,15 @@ pub enum DataKey {
     OpenCircles(Address),
     /// Vec<Address> custom payout order set by creator — persistent storage.
     PayoutOrder(u32),
+    /// i128 cumulative protocol fees transferred to the fee recipient across
+    /// all settlements, reset on admin withdrawal (#261) — instance storage.
+    TotalFees,
+    /// bool: whether the token allow-list is enforced on create (#260).
+    /// Instance storage.
+    AllowlistEnabled,
+    /// bool marker: a token address permitted when the allow-list is enabled
+    /// (#260) — persistent storage.
+    TokenAllowed(Address),
 }
 
 #[contracttype]
@@ -118,6 +127,10 @@ pub struct Circle {
     /// no limit: a member stays until their deposit can no longer cover a
     /// miss, then defaults.
     pub max_misses: u32,
+    /// Minimum reputation score (0–100) a member must have to `join`. `None`
+    /// imposes no gate, so anyone may join. Checked against the `reputation`
+    /// contract's `get_score` at join time (#263).
+    pub min_score: Option<u32>,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -132,6 +145,9 @@ pub struct CircleParams {
     pub period_secs: u64,
     /// See [`Circle::max_misses`]. 0 = no limit.
     pub max_misses: u32,
+    /// Minimum reputation score (0–100) required to join; `None` = open to all.
+    /// See [`Circle::min_score`] (#263).
+    pub min_score: Option<u32>,
 }
 
 #[contracttype]

@@ -1685,6 +1685,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "min_score"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "period_secs"
                     },
                     "val": {
@@ -1854,6 +1860,12 @@
                   {
                     "key": {
                       "symbol": "meta"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "min_score"
                     },
                     "val": "void"
                   },

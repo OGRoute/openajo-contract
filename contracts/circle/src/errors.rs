@@ -29,4 +29,10 @@ pub enum Error {
     Exited = 19,
     /// settle_cycle called re-entrantly (e.g. via a token callback).
     Reentrant = 20,
+    /// join attempted on a circle whose `min_score` gate exceeds the joiner's
+    /// reputation score (#263).
+    ScoreTooLow = 21,
+    /// create_circle attempted with a token that is not on the allow-list while
+    /// the allow-list is enabled (#260).
+    TokenNotAllowed = 22,
 }

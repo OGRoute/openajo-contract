@@ -70,6 +70,7 @@ pub(crate) fn params(token: &Address, size: u32) -> CircleParams {
         size,
         period_secs: PERIOD,
         max_misses: 0,
+        min_score: None,
     }
 }
 

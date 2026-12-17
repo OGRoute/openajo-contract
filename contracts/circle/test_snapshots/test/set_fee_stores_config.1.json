@@ -744,6 +744,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "min_score"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "period_secs"
                     },
                     "val": {
@@ -1181,6 +1187,18 @@
                       },
                       "val": {
                         "u32": 1
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "TotalFees"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "i128": "15"
                       }
                     }
                   ]

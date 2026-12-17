@@ -202,6 +202,7 @@ fn create_max_misses_circle(f: &Fixture, max_misses: u32) -> u32 {
             size: 3,
             period_secs: PERIOD,
             max_misses,
+            min_score: None,
         },
     );
     f.client.join(&id, b);

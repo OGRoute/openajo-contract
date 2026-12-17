@@ -55,6 +55,9 @@ pub const MAX_FEE_BPS: u32 = 1_000;
 pub trait ReputationIface {
     fn report_completion(env: Env, reporter: Address, member: Address, context: u64);
     fn report_default(env: Env, reporter: Address, member: Address, context: u64);
+    /// A member's reputation score on a 0–100 scale, used by the `min_score`
+    /// join gate (#263).
+    fn get_score(env: Env, member: Address) -> u32;
 }
 
 #[contract]
@@ -142,6 +145,7 @@ impl CircleContract {
             randomize_order,
             keeper_reward_bps,
             0,
+            None,
         )
     }
 
@@ -177,6 +181,7 @@ impl CircleContract {
             randomize_order,
             keeper_reward_bps,
             0,
+            None,
         )
     }
 
@@ -198,6 +203,7 @@ impl CircleContract {
             false,
             0,
             params.max_misses,
+            params.min_score,
         )
     }
 
@@ -210,6 +216,17 @@ impl CircleContract {
         let mut members = storage::read_members(&env, circle_id);
         validation::validate_not_member(&members, &member, &env);
         validation::validate_not_full(&members, circle.size, &env);
+
+        // #263: enforce the circle's reputation gate, if one is set. The score
+        // comes from the reputation contract on a 0–100 scale; a joiner below
+        // the threshold is rejected before any funds move.
+        if let Some(min) = circle.min_score {
+            let config = storage::read_config(&env);
+            let rep = ReputationClient::new(&env, &config.reputation);
+            if rep.get_score(&member) < min {
+                panic_with_error!(&env, Error::ScoreTooLow);
+            }
+        }
 
         if circle.deposit > 0 {
             token::Client::new(&env, &circle.token).transfer(
@@ -452,6 +469,93 @@ impl CircleContract {
         extend_instance(&env);
     }
 
+    // ---- Token allow-list (#260) ------------------------------------------
+
+    /// Admin only: add `token` to the allow-list. Idempotent. Requires
+    /// `config.admin` auth. Has no effect on circle creation until the
+    /// allow-list is enabled with [`set_token_allowlist_enabled`].
+    pub fn add_token_allowlist(env: Env, token: Address) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        let key = DataKey::TokenAllowed(token.clone());
+        env.storage().persistent().set(&key, &true);
+        extend_persistent(&env, &key);
+        extend_instance(&env);
+        events::token_allowed(&env, &token, true);
+    }
+
+    /// Admin only: remove `token` from the allow-list. Idempotent. Requires
+    /// `config.admin` auth.
+    pub fn remove_token_allowlist(env: Env, token: Address) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        env.storage()
+            .persistent()
+            .remove(&DataKey::TokenAllowed(token.clone()));
+        extend_instance(&env);
+        events::token_allowed(&env, &token, false);
+    }
+
+    /// Admin only: enable or disable allow-list enforcement on `create_circle`.
+    /// When disabled (the default) any token may be used. Requires
+    /// `config.admin` auth.
+    pub fn set_token_allowlist_enabled(env: Env, enabled: bool) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::AllowlistEnabled, &enabled);
+        extend_instance(&env);
+        events::allowlist_set(&env, enabled);
+    }
+
+    /// Anyone: whether `token` is currently on the allow-list.
+    pub fn is_token_allowed(env: Env, token: Address) -> bool {
+        env.storage()
+            .persistent()
+            .get(&DataKey::TokenAllowed(token))
+            .unwrap_or(false)
+    }
+
+    /// Anyone: whether allow-list enforcement is currently enabled.
+    pub fn token_allowlist_enabled(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&DataKey::AllowlistEnabled)
+            .unwrap_or(false)
+    }
+
+    // ---- Protocol fee accounting (#261) -----------------------------------
+
+    /// Anyone: the cumulative protocol fees transferred to the fee recipient
+    /// across every settlement since the counter was last reset. Fees are
+    /// streamed to `config.fee_recipient` as each cycle settles; this is the
+    /// running total for accounting, not a balance held by the contract.
+    pub fn get_total_fees_collected(env: Env) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::TotalFees)
+            .unwrap_or(0)
+    }
+
+    /// Admin only: reset the cumulative fee counter to zero and return the
+    /// amount that was recorded. Fees are already paid out to the fee recipient
+    /// at settlement time; this acknowledges that total for off-chain
+    /// accounting. Requires `config.admin` auth.
+    pub fn withdraw_fees(env: Env) -> i128 {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        let total: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalFees)
+            .unwrap_or(0);
+        env.storage().instance().set(&DataKey::TotalFees, &0i128);
+        extend_instance(&env);
+        events::fees_withdrawn(&env, &config.fee_recipient, total);
+        total
+    }
+
     /// Swap the payout positions of two members in an Open or Active circle.
     /// Both members must auth. Neither may have already received a payout,
     /// defaulted or been exited.
@@ -665,9 +769,27 @@ fn create_circle_inner(
     randomize_order: bool,
     keeper_reward_bps: u32,
     max_misses: u32,
+    min_score: Option<u32>,
 ) -> u32 {
     creator.require_auth();
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
+
+    // #260: when the token allow-list is enforced, reject any token that is
+    // not on it before escrowing the creator's deposit.
+    let allowlist_enabled: bool = env
+        .storage()
+        .instance()
+        .get(&DataKey::AllowlistEnabled)
+        .unwrap_or(false);
+    if allowlist_enabled
+        && !env
+            .storage()
+            .persistent()
+            .get(&DataKey::TokenAllowed(token.clone()))
+            .unwrap_or(false)
+    {
+        panic_with_error!(&env, Error::TokenNotAllowed);
+    }
 
     let config: GlobalConfig = storage::read_config(&env);
     validation::validate_min_contribution(contribution, config.min_contribution, &env);
@@ -706,6 +828,7 @@ fn create_circle_inner(
         randomize_order,
         keeper_reward_bps,
         max_misses,
+        min_score,
     };
     storage::write_circle(&env, id, &circle);
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
@@ -732,3 +855,5 @@ mod test_cost;
 mod test_views;
 
 mod test_limits;
+
+mod test_features;

@@ -65,6 +65,34 @@ impl ReputationContract {
         events::reporter_set(&env, &reporter, allowed);
     }
 
+    /// Admin only: set the TTL (in ledgers) applied to reputation records when
+    /// they are written and whenever a read refreshes them.
+    ///
+    /// Before this is set, records use the default long TTL window
+    /// ([`LONG_TTL_EXTEND`](ttl_helpers::LONG_TTL_EXTEND), ~175 days). A smaller
+    /// value lets history expire sooner; `u32::MAX` keeps records as long as
+    /// the network allows (it clamps to the maximum entry TTL). The value
+    /// applies only to records written or read after this call.
+    pub fn set_record_ttl(env: Env, record_ttl_ledgers: u32) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::RecordTtl, &record_ttl_ledgers);
+        extend_instance(&env);
+        events::record_ttl_set(&env, record_ttl_ledgers);
+    }
+
+    /// Anyone: the configured record TTL in ledgers, or `None` when records use
+    /// the default long TTL window.
+    pub fn get_record_ttl(env: Env) -> Option<u32> {
+        env.storage().instance().get(&DataKey::RecordTtl)
+    }
+
     /// Authorized reporters only: record a cleanly completed circle.
     /// `context` is the reporting circle's id (0 when a reporter has none).
     pub fn report_completion(env: Env, reporter: Address, member: Address, context: u64) {
@@ -123,6 +151,20 @@ impl ReputationContract {
         ((rep.completed as u64) * 10_000 / total) as u32
     }
 
+    /// Anyone: a member's normalized reputation score on a 0–100 scale.
+    ///
+    /// Returns `completed * 100 / (completed + defaulted)`, rounded down.
+    /// Returns 0 for a member with no history. This is the gate the `circle`
+    /// contract reads for its `min_score` join requirement (#263).
+    pub fn get_score(env: Env, member: Address) -> u32 {
+        let rep = Self::get_reputation(env, member);
+        let total = (rep.completed as u64) + (rep.defaulted as u64);
+        if total == 0 {
+            return 0;
+        }
+        ((rep.completed as u64) * 100 / total) as u32
+    }
+
     /// Anyone: a member's cross-circle history; zeroes if unknown.
     ///
     /// A read of an existing record also refreshes its long TTL, so active
@@ -135,7 +177,7 @@ impl ReputationContract {
     pub fn get_reputation(env: Env, member: Address) -> Reputation {
         let v2_key = DataKey::RepV2(member.clone());
         if let Some(rep) = env.storage().persistent().get::<_, Reputation>(&v2_key) {
-            extend_persistent_long(&env, &v2_key);
+            Self::extend_record(&env, &v2_key);
             return rep;
         }
         // Migrate from v1 if present.
@@ -143,7 +185,7 @@ impl ReputationContract {
         if let Some(v1) = env.storage().persistent().get::<_, ReputationV1>(&v1_key) {
             let rep: Reputation = v1.into();
             env.storage().persistent().set(&v2_key, &rep);
-            extend_persistent_long(&env, &v2_key);
+            Self::extend_record(&env, &v2_key);
             // Leave the v1 entry in place so an in-flight restore still works;
             // it will expire naturally when its TTL is not refreshed.
             return rep;
@@ -200,7 +242,18 @@ impl ReputationContract {
     fn write_rep(env: &Env, member: &Address, rep: &Reputation) {
         let key = DataKey::RepV2(member.clone());
         env.storage().persistent().set(&key, rep);
-        extend_persistent_long(env, &key);
+        Self::extend_record(env, &key);
+    }
+
+    /// Extend a record's persistent TTL, honouring the admin-configured
+    /// [`DataKey::RecordTtl`] when set (#262) and otherwise falling back to the
+    /// default long TTL window. `extend_ttl` only ever lengthens a TTL, so a
+    /// configured value shorter than the entry's current TTL is a no-op.
+    fn extend_record(env: &Env, key: &DataKey) {
+        match env.storage().instance().get::<_, u32>(&DataKey::RecordTtl) {
+            Some(ttl) => env.storage().persistent().extend_ttl(key, ttl, ttl),
+            None => extend_persistent_long(env, key),
+        }
     }
 
     /// Returns the CARGO_PKG_VERSION of this build as a string.
