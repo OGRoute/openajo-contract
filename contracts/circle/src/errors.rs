@@ -27,4 +27,6 @@ pub enum Error {
     BadOrder = 18,
     /// The member was exited after reaching the circle's `max_misses`.
     Exited = 19,
+    /// settle_cycle called re-entrantly (e.g. via a token callback).
+    Reentrant = 20,
 }

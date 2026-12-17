@@ -15,6 +15,9 @@ pub enum DataKey {
     Member(u32, Address),
     /// bool contributed for (circle, cycle, address) — temporary storage.
     Paid(u32, u32, Address),
+    /// Re-entrancy guard: set while settle_due_cycle is executing for this
+    /// circle — instance storage.
+    Settling(u32),
     /// u32 count of Open circles for a creator — persistent storage.
     OpenCircles(Address),
     /// Vec<Address> custom payout order set by creator — persistent storage.
@@ -37,12 +40,34 @@ pub struct GlobalConfig {
     pub min_contribution: i128,
 }
 
+/// Lifecycle state of a circle.
+///
+/// ```text
+/// ┌──────┐  last member joins   ┌────────┐
+/// │ Open │ ───────────────────► │ Active │
+/// └──────┘                      └────────┘
+///    │                               │
+///    │ creator cancels               │ all members received
+///    │ (before activation)           │ (or defaulted / exited)
+///    ▼                               ▼
+/// ┌───────────┐              ┌───────────┐
+/// │ Cancelled │              │ Completed │
+/// └───────────┘              └───────────┘
+/// ```
+///
+/// Terminal states: `Completed` and `Cancelled`. An `Active` circle that
+/// reaches `Completed` has run all its cycles; deposits are returned and
+/// reputation is updated for each member.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircleStatus {
+    /// Circle created, waiting for members to join. Deposit is held.
     Open,
+    /// All seats filled; contributions and settlements are live.
     Active,
+    /// Every seat has been settled (received or forfeited). Deposits returned.
     Completed,
+    /// Creator cancelled before activation. Deposits refunded.
     Cancelled,
 }
 

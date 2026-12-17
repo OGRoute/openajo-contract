@@ -6,7 +6,7 @@ use soroban_sdk::token;
 use soroban_sdk::{panic_with_error, vec, Address, Env, Vec};
 
 use crate::errors::Error;
-use crate::types::{Circle, CircleStatus, DataKey, GlobalConfig};
+use crate::types::{Circle, CircleStatus, DataKey, GlobalConfig, MemberState};
 use crate::ReputationClient;
 
 /// Whether the current cycle of an `Active` circle may be settled now: every
@@ -72,6 +72,16 @@ pub fn settle_if_due(env: Env, circle_id: u32, keeper: Address) -> bool {
 /// The settlement itself. The caller has checked the circle is `Active` and
 /// [`cycle_is_due`].
 fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Address) {
+    // ── Re-entrancy guard (#256) ─────────────────────────────────────────────
+    // Prevent a malicious token contract from calling back into settle_cycle
+    // during a transfer. We use instance storage so the flag is shared across
+    // all entry points of this contract.
+    let guard_key = DataKey::Settling(circle_id);
+    if env.storage().instance().has(&guard_key) {
+        panic_with_error!(&env, Error::Reentrant);
+    }
+    env.storage().instance().set(&guard_key, &true);
+
     let members = crate::storage::read_members(&env, circle_id);
     let cycle = circle.current_cycle;
     let now = env.ledger().timestamp();
@@ -84,14 +94,22 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // 1) Collect the pot: contributions already escrowed by payers, plus
     //    slashes from active members who missed. Track slashed_total before
     //    this cycle so we can compute the keeper's share.
+    //
+    // Batch-load all MemberState entries in one pass (#255) so the pot loop
+    // below does not round-trip to storage for each member.
     let old_slashed_total = circle.slashed_total;
     let mut pot: i128 = 0;
     let mut payers: Vec<Address> = vec![&env];
     let mut slashed_who: Vec<Address> = vec![&env];
     let mut slashed_amt: Vec<i128> = vec![&env];
     let mut cycle_slashed: i128 = 0;
+    let mut cached_states: Vec<MemberState> = vec![&env];
     for m in members.iter() {
-        let mut st = crate::storage::read_member(&env, circle_id, &m);
+        let st = crate::storage::read_member(&env, circle_id, &m);
+        cached_states.push_back(st);
+    }
+    for (idx, m) in (0_u32..).zip(members.iter()) {
+        let mut st = cached_states.get(idx).unwrap();
         if !st.is_active() {
             continue;
         }
@@ -257,4 +275,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         circle.current_cycle = cycle + 1;
     }
     crate::storage::write_circle(&env, circle_id, &circle);
+
+    // ── Clear re-entrancy guard ──────────────────────────────────────────────
+    env.storage().instance().remove(&guard_key);
 }
