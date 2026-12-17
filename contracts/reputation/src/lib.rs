@@ -16,7 +16,9 @@ mod events;
 mod types;
 
 use errors::Error;
-use soroban_sdk::{contract, contractimpl, panic_with_error, Address, Bytes, Env, Executable, String, Vec};
+use soroban_sdk::{
+    contract, contractimpl, panic_with_error, Address, Bytes, Env, Executable, String, Vec,
+};
 use ttl_helpers::{extend_instance, extend_persistent, extend_persistent_long};
 use types::{DataKey, Reputation, ReputationV1};
 
@@ -90,13 +92,7 @@ impl ReputationContract {
     /// `reason_hash` is an arbitrary bytes payload (e.g. SHA-256 of an
     /// off-chain justification document). The before/after state is emitted in
     /// the event so the correction is auditable on-chain.
-    pub fn correct(
-        env: Env,
-        member: Address,
-        completed: u32,
-        defaulted: u32,
-        reason_hash: Bytes,
-    ) {
+    pub fn correct(env: Env, member: Address, completed: u32, defaulted: u32, reason_hash: Bytes) {
         let admin: Address = env
             .storage()
             .instance()

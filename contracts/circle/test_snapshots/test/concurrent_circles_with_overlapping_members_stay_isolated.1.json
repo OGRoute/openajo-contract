@@ -211,6 +211,10 @@
                 {
                   "u64": "3600"
                 },
+                "void",
+                {
+                  "u64": "0"
+                },
                 {
                   "bool": false
                 },
@@ -317,6 +321,10 @@
                 },
                 {
                   "u64": "7200"
+                },
+                "void",
+                {
+                  "u64": "0"
                 },
                 {
                   "bool": false
@@ -1226,7 +1234,7 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "Rep"
+                    "symbol": "RepV2"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
@@ -1251,6 +1259,20 @@
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "last_completed_at"
+                    },
+                    "val": {
+                      "u64": "8201"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "last_defaulted_at"
+                    },
+                    "val": "void"
                   }
                 ]
               }
@@ -1270,7 +1292,7 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "Rep"
+                    "symbol": "RepV2"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
@@ -1295,6 +1317,20 @@
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "last_completed_at"
+                    },
+                    "val": {
+                      "u64": "8201"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "last_defaulted_at"
+                    },
+                    "val": "void"
                   }
                 ]
               }
@@ -1314,7 +1350,7 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "Rep"
+                    "symbol": "RepV2"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
@@ -1339,6 +1375,20 @@
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "last_completed_at"
+                    },
+                    "val": {
+                      "u64": "8201"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "last_defaulted_at"
+                    },
+                    "val": "void"
                   }
                 ]
               }
@@ -1473,10 +1523,26 @@
                   },
                   {
                     "key": {
+                      "symbol": "dispute_window_secs"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "ended_at"
                     },
                     "val": {
                       "u64": "8201"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "grace_secs"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   },
                   {
@@ -1486,6 +1552,12 @@
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "meta"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -1517,6 +1589,14 @@
                     },
                     "val": {
                       "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "start_at"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   },
                   {
@@ -1617,10 +1697,26 @@
                   },
                   {
                     "key": {
+                      "symbol": "dispute_window_secs"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "ended_at"
                     },
                     "val": {
                       "u64": "8201"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "grace_secs"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   },
                   {
@@ -1630,6 +1726,12 @@
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "meta"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -1661,6 +1763,14 @@
                     },
                     "val": {
                       "i128": "40"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "start_at"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   },
                   {
@@ -2127,6 +2237,22 @@
                           {
                             "key": {
                               "symbol": "admin"
+                            },
+                            "val": {
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fee_bps"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fee_recipient"
                             },
                             "val": {
                               "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"

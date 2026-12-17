@@ -23,15 +23,6 @@ pub fn init(env: &Env, admin: &Address, reputation: &Address) {
     );
 }
 
-/// Emitted once when the contract is initialized, with the admin that took
-/// control and the reputation contract it reports to.
-pub fn init(env: &Env, admin: &Address, reputation: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("init")),
-        (admin.clone(), reputation.clone()),
-    );
-}
-
 pub fn create(env: &Env, id: u32, creator: &Address) {
     env.events().publish(
         (symbol_short!("circle"), symbol_short!("create")),
@@ -131,4 +122,12 @@ pub fn keeper_reward(env: &Env, id: u32, keeper: &Address, amount: i128) {
 pub fn order_set(env: &Env, id: u32) {
     env.events()
         .publish((symbol_short!("circle"), symbol_short!("orderset")), id);
+}
+
+/// Emitted when a member calls `dispute_settlement` within the dispute window.
+pub fn disputed(env: &Env, id: u32, cycle: u32, disputer: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("disputed")),
+        (id, cycle, disputer.clone()),
+    );
 }

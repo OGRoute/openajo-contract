@@ -7,8 +7,13 @@
 //! the reputation crate check the reporter rules; these check that running
 //! actual circles produces an accumulating, per-address record.
 
-use crate::test::{advance_past_deadline, create_full_circle, params, setup, Fixture};
+use crate::test::{
+    advance_past_deadline, create_full_circle, funded_member, setup, Fixture, CONTRIB, DEPOSIT,
+    PERIOD,
+};
 use crate::types::CircleStatus;
+use crate::types::MemberState;
+use soroban_sdk::Address;
 
 /// Runs a circle to completion with every member paying every cycle.
 fn run_clean_circle(f: &Fixture) -> u32 {
@@ -86,6 +91,8 @@ fn a_cancelled_circle_records_nothing() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -113,6 +120,8 @@ fn leaving_before_activation_records_nothing() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -142,6 +151,8 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
         &DEPOSIT,
         &2,
         &PERIOD,
+        &None,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -341,6 +352,8 @@ fn each_member_is_reported_exactly_once_per_circle() {
         &0,
         &4,
         &PERIOD,
+        &None,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -377,6 +390,8 @@ fn each_member_is_reported_exactly_once_per_circle() {
         &50,
         &3,
         &PERIOD,
+        &None,
+        &0u64,
         &false,
         &false,
         &0u32,
