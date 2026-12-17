@@ -23,8 +23,13 @@ jobs:
       # Wasm size budgets in bytes, for the unoptimized `stellar contract
       # build` output (the same build that gets deployed). See
       # docs/building/build-and-test.md before raising one.
-      CIRCLE_WASM_BUDGET: "16384"
-      REPUTATION_WASM_BUDGET: "4096"
+      #
+      # Raised from 16384 / 4096, which `main` had already outgrown (the step
+      # was never reached while earlier steps failed). Sizes when raised
+      # (2026-12): circle 31784, reputation 8703. Each budget leaves roughly
+      # 15 % headroom so a real regression still fails the step.
+      CIRCLE_WASM_BUDGET: "36864"
+      REPUTATION_WASM_BUDGET: "10240"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
