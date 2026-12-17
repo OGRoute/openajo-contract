@@ -7,8 +7,9 @@
 //! the reputation crate check the reporter rules; these check that running
 //! actual circles produces an accumulating, per-address record.
 
-use crate::test::{advance_past_deadline, create_full_circle, params, setup, Fixture};
-use crate::types::CircleStatus;
+use crate::test::{advance_past_deadline, create_full_circle, funded_member, params, setup, Fixture, CONTRIB, DEPOSIT, PERIOD};
+use crate::types::{CircleStatus, MemberState};
+use soroban_sdk::{Address, BytesN};
 
 /// Runs a circle to completion with every member paying every cycle.
 fn run_clean_circle(f: &Fixture) -> u32 {
@@ -86,6 +87,8 @@ fn a_cancelled_circle_records_nothing() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -113,6 +116,8 @@ fn leaving_before_activation_records_nothing() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -142,6 +147,8 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
         &DEPOSIT,
         &2,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -169,6 +176,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: DEPOSIT,
             received: false,
             defaulted: false,
+            referrer: None,
         }
     );
     assert_eq!(f.client.get_circle(&circle_b).slashed_total, 0);
@@ -189,6 +197,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: 0,
             received: false,
             defaulted: true,
+            referrer: None,
         }
     );
     assert_eq!(f.rep.get_reputation(c).defaulted, 1);
@@ -205,6 +214,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: DEPOSIT,
             received: false,
             defaulted: false,
+            referrer: None,
         }
     );
 
@@ -225,6 +235,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
                 deposit_remaining: 0,
                 received: true,
                 defaulted: false,
+                referrer: None,
             }
         );
     }
@@ -341,6 +352,8 @@ fn each_member_is_reported_exactly_once_per_circle() {
         &0,
         &4,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -377,6 +390,8 @@ fn each_member_is_reported_exactly_once_per_circle() {
         &50,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,

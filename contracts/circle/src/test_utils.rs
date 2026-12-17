@@ -8,7 +8,7 @@ use crate::{CircleContract, CircleContractClient};
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
-    Address, Env,
+    Address, BytesN, Env,
 };
 
 pub(crate) const CONTRIB: i128 = 100;
@@ -70,6 +70,8 @@ pub(crate) fn create_full_circle(f: &Fixture) -> u32 {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,

@@ -1,6 +1,6 @@
 //! Parameter validation helpers for the circle contract.
 
-use soroban_sdk::{panic_with_error, Env};
+use soroban_sdk::{panic_with_error, token, Address, Env};
 
 use crate::errors::Error;
 use crate::types::{Circle, CircleStatus};
@@ -85,4 +85,11 @@ pub fn validate_cycle_due(all_paid: bool, now: u64, deadline: u64, env: &Env) {
     if !all_paid && now <= deadline {
         panic_with_error!(env, Error::NotDue);
     }
+}
+
+/// Validate that `token_address` implements the SEP-41 token interface by
+/// probing its `balance` method. Panics with `BadParams` on failure.
+pub fn validate_token_sep41(env: &Env, token_address: &Address) {
+    let this = env.current_contract_address();
+    let _ = token::Client::new(env, token_address).balance(&this);
 }

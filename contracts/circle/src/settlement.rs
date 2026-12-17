@@ -6,7 +6,7 @@ use soroban_sdk::token;
 use soroban_sdk::{panic_with_error, vec, Address, Env, Vec};
 
 use crate::errors::Error;
-use crate::types::{CircleStatus, DataKey, GlobalConfig};
+use crate::types::{CircleStatus, DataKey, GlobalConfig, MemberState};
 use crate::ReputationClient;
 
 /// Settle a due cycle, optionally rewarding `keeper` from slashed funds.
@@ -50,11 +50,11 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let rep = ReputationClient::new(&env, &config.reputation);
     let this = env.current_contract_address();
 
-    // 1) Collect the pot: contributions already escrowed by payers, plus
-    //    slashes from active members who missed. Track slashed_total before
-    //    this cycle so we can compute the keeper's share.
+    // 1) Collect the pot: use cached pot_per_cycle as a fast path when every
+    //    active member has paid; otherwise accumulate contributions manually.
+    //    Track slashed_total before this cycle for the keeper reward.
     let old_slashed_total = circle.slashed_total;
-    let mut pot: i128 = 0;
+    let mut pot: i128 = if all_paid { circle.pot_per_cycle } else { 0 };
     let mut payers: Vec<Address> = vec![&env];
     let mut slashed_who: Vec<Address> = vec![&env];
     let mut slashed_amt: Vec<i128> = vec![&env];
@@ -65,7 +65,9 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
             continue;
         }
         if crate::storage::is_paid(&env, circle_id, cycle, &m) {
-            pot += circle.contribution;
+            if !all_paid {
+                pot += circle.contribution;
+            }
             payers.push_back(m.clone());
         } else {
             let slash = min(st.deposit_remaining, circle.contribution);
@@ -80,6 +82,7 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
             }
             if slash < circle.contribution {
                 st.defaulted = true;
+                circle.pot_per_cycle -= circle.contribution;
                 crate::events::defaulted(&env, circle_id, &m);
                 rep.report_default(&this, &m, &(circle_id as u64));
             }
@@ -127,14 +130,30 @@ pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
             } else {
                 0
             };
-            let payout_pot = pot - keeper_reward - fee;
+            let net_pot = pot - keeper_reward - fee;
             if fee > 0 {
                 tok.transfer(&this, &config.fee_recipient, &fee);
             }
+            // Referral bonus: deducted from recipient's net payout.
+            let mut st: MemberState = crate::storage::read_member(&env, circle_id, &r);
+            let referral_amount = if config.referral_bps > 0 {
+                if let Some(ref referrer) = st.referrer.clone() {
+                    let amt = net_pot * config.referral_bps as i128 / 10_000;
+                    if amt > 0 {
+                        tok.transfer(&this, referrer, &amt);
+                        crate::events::referral(&env, circle_id, referrer, amt);
+                    }
+                    amt
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            let payout_pot = net_pot - referral_amount;
             if payout_pot > 0 {
                 tok.transfer(&this, &r, &payout_pot);
             }
-            let mut st = crate::storage::read_member(&env, circle_id, &r);
             st.received = true;
             crate::storage::write_member(&env, circle_id, &r, &st);
             crate::events::payout(&env, circle_id, &r, payout_pot, cycle, fee);

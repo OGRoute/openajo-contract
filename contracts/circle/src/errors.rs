@@ -25,4 +25,10 @@ pub enum Error {
     /// set_fee called with fee_bps above MAX_FEE_BPS.
     FeeTooHigh = 17,
     BadOrder = 18,
+    /// Caller is not the contract admin.
+    NotAdmin = 19,
+    /// resume_circle called before the 24-hour time-lock expires.
+    TimeLockActive = 20,
+    /// contribute_for called without an approved delegate.
+    NotDelegate = 21,
 }

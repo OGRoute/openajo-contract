@@ -19,6 +19,8 @@ pub enum DataKey {
     OpenCircles(Address),
     /// Vec<Address> custom payout order set by creator — persistent storage.
     PayoutOrder(u32),
+    /// Approved delegate for a member: (circle_id, member, delegate) — persistent.
+    DelegateApproval(u32, Address, Address),
 }
 
 #[contracttype]
@@ -31,6 +33,8 @@ pub struct GlobalConfig {
     pub fee_bps: u32,
     /// Recipient of the protocol fee. Only meaningful when fee_bps > 0.
     pub fee_recipient: Address,
+    /// Referral bonus in basis points paid from the recipient's payout. 0 = disabled.
+    pub referral_bps: u32,
 }
 
 #[contracttype]
@@ -40,6 +44,8 @@ pub enum CircleStatus {
     Active,
     Completed,
     Cancelled,
+    /// Circle paused after a full-default event; can be resumed by admin.
+    Stalled,
 }
 
 #[contracttype]
@@ -84,6 +90,13 @@ pub struct Circle {
     /// Fraction of the slashed amount paid to the settlement caller as a
     /// keeper incentive, expressed in basis points (100 = 1 %). 0 disables.
     pub keeper_reward_bps: u32,
+    /// Timestamp when the circle was stalled (admin-set). None while not Stalled.
+    pub full_default_at: Option<u64>,
+    /// Parent circle id for group circles. None for standalone circles.
+    pub parent_circle_id: Option<u32>,
+    /// Cached pot amount (contribution * active_size) set at activation. Used
+    /// as a fast path in `settle_cycle` when every member has paid.
+    pub pot_per_cycle: i128,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -104,6 +117,9 @@ pub struct MemberState {
     pub deposit_remaining: i128,
     pub received: bool,
     pub defaulted: bool,
+    /// Optional referrer address. When set and GlobalConfig.referral_bps > 0,
+    /// a fraction of this member's payout is sent to the referrer.
+    pub referrer: Option<Address>,
 }
 
 impl MemberState {
@@ -113,6 +129,17 @@ impl MemberState {
             deposit_remaining: deposit,
             received: false,
             defaulted: false,
+            referrer: None,
+        }
+    }
+
+    /// State of a member who has just joined with a referrer.
+    pub fn new_with_referrer(deposit: i128, referrer: Address) -> Self {
+        Self {
+            deposit_remaining: deposit,
+            received: false,
+            defaulted: false,
+            referrer: Some(referrer),
         }
     }
 }
