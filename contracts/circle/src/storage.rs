@@ -80,3 +80,22 @@ pub fn write_payout_order(env: &Env, id: u32, order: &Vec<Address>) {
 }
 
 use soroban_sdk::{panic_with_error, Address};
+
+/// Read lifetime stats for a member. Returns zeroed stats for a new address.
+pub fn read_member_stats(env: &Env, member: &Address) -> crate::types::MemberStats {
+    env.storage()
+        .persistent()
+        .get(&DataKey::MemberStats(member.clone()))
+        .unwrap_or(crate::types::MemberStats {
+            circles_joined: 0,
+            circles_completed: 0,
+            circles_defaulted: 0,
+        })
+}
+
+/// Write lifetime stats for a member and extend its TTL.
+pub fn write_member_stats(env: &Env, member: &Address, stats: &crate::types::MemberStats) {
+    let key = DataKey::MemberStats(member.clone());
+    env.storage().persistent().set(&key, stats);
+    extend_persistent(env, &key);
+}

@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "circle"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proptest",
  "reputation",
@@ -991,6 +991,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e04e2fd2b8188ea827b32ef11de88377086d690286ab35747ef7f9bf3ccb590"
 
 [[package]]
+name = "integration"
+version = "0.1.0"
+
+[[package]]
 name = "itertools"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1339,7 +1343,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reputation"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "soroban-sdk",
  "ttl-helpers",

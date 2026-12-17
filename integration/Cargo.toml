@@ -1,0 +1,11 @@
+[package]
+name = "integration"
+version = "0.1.0"
+edition = "2021"
+publish = false
+# This crate is a test-only binary; it is not a Soroban contract and does not
+# target wasm32v1-none.
+
+[[bin]]
+name = "integration"
+path = "src/main.rs"
