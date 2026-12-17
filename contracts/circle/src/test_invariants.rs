@@ -15,6 +15,7 @@
 use crate::test::{
     advance_past_deadline, create_full_circle, params, setup, Fixture, CONTRIB, DEPOSIT,
 };
+use soroban_sdk::BytesN;
 
 /// Total tokens held by the three members in the fixture.
 fn circulating(f: &Fixture) -> i128 {
@@ -161,6 +162,8 @@ fn supply_is_conserved_through_leaving_and_cancelling() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,

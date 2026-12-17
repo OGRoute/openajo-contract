@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["contracts/ttl-helpers", "contracts/reputation", "contracts/circle"]
+members = ["contracts/ttl-helpers", "contracts/reputation", "contracts/circle", "integration"]
+# integration is excluded from default-members so `cargo build` and
+# `stellar contract build` only compile the Soroban contracts.
+default-members = ["contracts/ttl-helpers", "contracts/reputation", "contracts/circle"]
 
 [workspace.dependencies]
 soroban-sdk = "28"

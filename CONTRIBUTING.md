@@ -59,6 +59,29 @@ quickstart network and drives a 2-member circle through the CLI. It needs
 Docker and the `stellar` CLI and skips (exit 0) without them; CI runs it
 with `REQUIRE_LOCAL_NETWORK=1` on PRs touching `scripts/` or `contracts/`.
 
+## Integration test binary
+
+`integration/src/main.rs` is a workspace binary crate that deploys both
+contracts to a local Stellar network, runs a full 2-member circle through
+to completion, and asserts final balances. It is not a Soroban contract and
+does not target `wasm32v1-none`; it is excluded from the workspace
+`default-members` so normal `cargo build` and `stellar contract build` skip
+it.
+
+To run the integration test locally:
+
+```bash
+stellar network start local
+cargo run -p integration
+stellar network stop local
+```
+
+The binary checks for `REQUIRE_LOCAL_NETWORK=1` and skips automatically
+when no local network is reachable, so `cargo run -p integration` is safe to
+run without Docker. CI sets `REQUIRE_LOCAL_NETWORK=1` and starts the network
+in the `integration` workflow; flakiness caused by network startup timing is
+expected and acceptable for this job.
+
 ## Changelog
 
 Update `CHANGELOG.md` in the same PR: add an entry under `[Unreleased]`, and

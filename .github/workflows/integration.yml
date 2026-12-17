@@ -1,0 +1,76 @@
+name: Integration test
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - "integration/**"
+      - "Cargo.*"
+      - ".github/workflows/integration.yml"
+  push:
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - "integration/**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: Integration test (local Stellar network)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      STELLAR_CLI_VERSION: 28.1.0
+      REQUIRE_LOCAL_NETWORK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: wasm32v1-none
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-integ-${{ hashFiles('Cargo.lock') }}
+
+      - name: Install stellar CLI
+        run: |
+          curl -sSfL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C /usr/local/bin stellar
+          stellar --version
+
+      - name: Start local Stellar network
+        run: |
+          stellar network start local &
+          # Wait for the network to be ready.
+          for i in $(seq 1 30); do
+            stellar network ls 2>/dev/null && break
+            sleep 2
+          done
+          stellar network ls
+
+      - name: Build Wasm contracts
+        run: stellar contract build
+
+      - name: Build integration binary
+        run: cargo build -p integration
+
+      - name: Run integration test
+        run: cargo run -p integration
+
+      - name: Stop local Stellar network
+        if: always()
+        run: stellar network stop local || true
