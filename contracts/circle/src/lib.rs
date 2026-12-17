@@ -20,14 +20,14 @@ mod validation;
 
 use errors::Error;
 use soroban_sdk::{
-    contract, contractclient, contractimpl, panic_with_error, token, vec, Address, BytesN, Env, String, Vec,
+    contract, contractclient, contractimpl, panic_with_error, token, vec, Address, BytesN, Env,
+    String, Vec,
 };
 use ttl_helpers::{extend_instance, extend_persistent};
 use types::{Circle, CircleParams, CircleStatus, DataKey, GlobalConfig, MemberState};
 
 /// Maximum number of circles returned by `get_circles` per call.
 pub const MAX_PAGE_SIZE: u32 = 50;
-
 
 /// Shortest cycle a circle may run, in seconds (one hour).
 ///
@@ -102,8 +102,20 @@ impl CircleContract {
         keeper_reward_bps: u32,
     ) -> u32 {
         create_circle_inner(
-            env, creator, token, contribution, deposit, size, period_secs, 0,
-            meta, start_at, auto_settle, randomize_order, keeper_reward_bps,
+            env,
+            creator,
+            token,
+            contribution,
+            deposit,
+            size,
+            period_secs,
+            0,
+            meta,
+            start_at,
+            auto_settle,
+            randomize_order,
+            keeper_reward_bps,
+            0,
         )
     }
 
@@ -125,18 +137,80 @@ impl CircleContract {
         keeper_reward_bps: u32,
     ) -> u32 {
         create_circle_inner(
-            env, creator, token, contribution, deposit, size, period_secs, grace_secs,
-            meta, start_at, auto_settle, randomize_order, keeper_reward_bps,
+            env,
+            creator,
+            token,
+            contribution,
+            deposit,
+            size,
+            period_secs,
+            grace_secs,
+            meta,
+            start_at,
+            auto_settle,
+            randomize_order,
+            keeper_reward_bps,
+            0,
         )
     }
 
     /// Creator only: open a new circle using a [`CircleParams`] bundle.
     pub fn create_circle_with_params(env: Env, creator: Address, params: CircleParams) -> u32 {
         create_circle_inner(
-            env, creator,
-            params.token, params.contribution, params.deposit,
-            params.size, params.period_secs, 0,
-            None, 0, false, false, 0,
+            env,
+            creator,
+            params.token,
+            params.contribution,
+            params.deposit,
+            params.size,
+            params.period_secs,
+            0,
+            None,
+            0,
+            false,
+            false,
+            0,
+            0,
+        )
+    }
+
+    /// Creator only: open a new circle with a dispute window.
+    ///
+    /// `dispute_window_secs` is the number of seconds after `settle_cycle`
+    /// during which any member may call `dispute_settlement`. Set to 0 to
+    /// disable the dispute window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_circle_dispute(
+        env: Env,
+        creator: Address,
+        token: Address,
+        contribution: i128,
+        deposit: i128,
+        size: u32,
+        period_secs: u64,
+        grace_secs: u64,
+        meta: Option<BytesN<32>>,
+        start_at: u64,
+        auto_settle: bool,
+        randomize_order: bool,
+        keeper_reward_bps: u32,
+        dispute_window_secs: u64,
+    ) -> u32 {
+        create_circle_inner(
+            env,
+            creator,
+            token,
+            contribution,
+            deposit,
+            size,
+            period_secs,
+            grace_secs,
+            meta,
+            start_at,
+            auto_settle,
+            randomize_order,
+            keeper_reward_bps,
+            dispute_window_secs,
         )
     }
 
@@ -401,6 +475,55 @@ impl CircleContract {
         extend_instance(&env);
     }
 
+    /// Any member: flag a settled cycle as disputed during the dispute window.
+    ///
+    /// Reverts with [`Error::DisputeWindowClosed`] if the window has elapsed
+    /// or the circle has no dispute window, and with [`Error::AlreadyDisputed`]
+    /// if `disputer` has already filed a dispute for this cycle.
+    pub fn dispute_settlement(env: Env, circle_id: u32, cycle: u32, disputer: Address) {
+        disputer.require_auth();
+        // Caller must be a member.
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::Member(circle_id, disputer.clone()))
+        {
+            panic_with_error!(&env, Error::NotMember);
+        }
+        let circle = storage::read_circle(&env, circle_id);
+        // Dispute window must be enabled.
+        if circle.dispute_window_secs == 0 {
+            panic_with_error!(&env, Error::DisputeWindowClosed);
+        }
+        // The cycle must have been settled (SettledAt exists).
+        let settled_at: Option<u64> = env
+            .storage()
+            .temporary()
+            .get(&DataKey::SettledAt(circle_id, cycle));
+        let settled_at = match settled_at {
+            Some(t) => t,
+            None => panic_with_error!(&env, Error::DisputeWindowClosed),
+        };
+        // Check the window is still open.
+        let now = env.ledger().timestamp();
+        if now > settled_at.saturating_add(circle.dispute_window_secs) {
+            panic_with_error!(&env, Error::DisputeWindowClosed);
+        }
+        // Guard against duplicate disputes from the same address.
+        let dispute_key = DataKey::Disputed(circle_id, cycle);
+        if env
+            .storage()
+            .temporary()
+            .get::<_, bool>(&dispute_key)
+            .unwrap_or(false)
+        {
+            panic_with_error!(&env, Error::AlreadyDisputed);
+        }
+        env.storage().temporary().set(&dispute_key, &true);
+        events::disputed(&env, circle_id, cycle, &disputer);
+        extend_instance(&env);
+    }
+
     // ---- Views ------------------------------------------------------------
 
     pub fn get_circle(env: Env, circle_id: u32) -> Circle {
@@ -591,6 +714,7 @@ fn create_circle_inner(
     auto_settle: bool,
     randomize_order: bool,
     keeper_reward_bps: u32,
+    dispute_window_secs: u64,
 ) -> u32 {
     creator.require_auth();
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
@@ -630,6 +754,7 @@ fn create_circle_inner(
         auto_settle,
         randomize_order,
         keeper_reward_bps,
+        dispute_window_secs,
     };
     storage::write_circle(&env, id, &circle);
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
@@ -651,8 +776,10 @@ fn create_circle_inner(
     id
 }
 
-
 mod test;
+
+#[cfg(test)]
+mod test_dispute;
 
 #[cfg(test)]
 mod test_utils;

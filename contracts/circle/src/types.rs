@@ -19,6 +19,10 @@ pub enum DataKey {
     OpenCircles(Address),
     /// Vec<Address> custom payout order set by creator — persistent storage.
     PayoutOrder(u32),
+    /// u64 ledger timestamp when cycle was settled — temporary storage, used for dispute window.
+    SettledAt(u32, u32),
+    /// bool flag — cycle has an open dispute — temporary storage.
+    Disputed(u32, u32),
 }
 
 #[contracttype]
@@ -84,6 +88,9 @@ pub struct Circle {
     /// Fraction of the slashed amount paid to the settlement caller as a
     /// keeper incentive, expressed in basis points (100 = 1 %). 0 disables.
     pub keeper_reward_bps: u32,
+    /// Seconds after `settle_cycle` during which any member may call
+    /// `dispute_settlement`. 0 disables the dispute window entirely.
+    pub dispute_window_secs: u64,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the

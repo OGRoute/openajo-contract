@@ -5,8 +5,8 @@
 //! See the note in the circle contract's events module on why `publish` is
 //! still used under soroban-sdk 28.
 
-use soroban_sdk::{symbol_short, Address, Bytes, Env};
 use crate::types::Reputation;
+use soroban_sdk::{symbol_short, Address, Bytes, Env};
 
 /// Emitted once when the contract is initialized, so monitors can see which
 /// admin took control and detect front-running.
@@ -50,6 +50,11 @@ pub fn correction(
 ) {
     env.events().publish(
         (symbol_short!("rep"), symbol_short!("correct")),
-        (member.clone(), before.clone(), after.clone(), reason_hash.clone()),
+        (
+            member.clone(),
+            before.clone(),
+            after.clone(),
+            reason_hash.clone(),
+        ),
     );
 }

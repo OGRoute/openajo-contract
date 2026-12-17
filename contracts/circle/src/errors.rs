@@ -25,4 +25,8 @@ pub enum Error {
     /// set_fee called with fee_bps above MAX_FEE_BPS.
     FeeTooHigh = 17,
     BadOrder = 18,
+    /// dispute_settlement called after the dispute window has closed (or the circle has no window).
+    DisputeWindowClosed = 19,
+    /// dispute_settlement called by a non-member or on a cycle not yet settled.
+    AlreadyDisputed = 20,
 }

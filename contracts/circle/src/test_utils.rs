@@ -1,4 +1,5 @@
 #![cfg(test)]
+#![allow(dead_code)]
 //! Shared fixtures for the circle test modules.
 //!
 //! Each test module imports from here instead of reaching into another
@@ -70,6 +71,8 @@ pub(crate) fn create_full_circle(f: &Fixture) -> u32 {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None,
+        &0u64,
         &false,
         &false,
         &0u32,
