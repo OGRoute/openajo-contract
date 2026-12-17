@@ -147,6 +147,10 @@
                 {
                   "u64": "3600"
                 },
+                "void",
+                {
+                  "u64": "0"
+                },
                 {
                   "bool": false
                 },
@@ -629,11 +633,37 @@
                   },
                   {
                     "key": {
+                      "symbol": "full_default_at"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "grace_secs"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "meta"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "parent_circle_id"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -665,6 +695,14 @@
                     },
                     "val": {
                       "i128": "100"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "start_at"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   },
                   {
@@ -960,6 +998,22 @@
                           {
                             "key": {
                               "symbol": "admin"
+                            },
+                            "val": {
+                              "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fee_bps"
+                            },
+                            "val": {
+                              "u32": 0
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "fee_recipient"
                             },
                             "val": {
                               "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"

@@ -23,15 +23,6 @@ pub fn init(env: &Env, admin: &Address, reputation: &Address) {
     );
 }
 
-/// Emitted once when the contract is initialized, with the admin that took
-/// control and the reputation contract it reports to.
-pub fn init(env: &Env, admin: &Address, reputation: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("init")),
-        (admin.clone(), reputation.clone()),
-    );
-}
-
 pub fn create(env: &Env, id: u32, creator: &Address) {
     env.events().publish(
         (symbol_short!("circle"), symbol_short!("create")),
@@ -131,4 +122,32 @@ pub fn keeper_reward(env: &Env, id: u32, keeper: &Address, amount: i128) {
 pub fn order_set(env: &Env, id: u32) {
     env.events()
         .publish((symbol_short!("circle"), symbol_short!("orderset")), id);
+}
+
+pub fn stall(env: &Env, id: u32, admin: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("stall")),
+        (id, admin.clone()),
+    );
+}
+
+pub fn resume(env: &Env, id: u32, admin: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("resume")),
+        (id, admin.clone()),
+    );
+}
+
+pub fn transfer_mem(env: &Env, id: u32, old_member: &Address, new_member: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("xfermem")),
+        (id, old_member.clone(), new_member.clone()),
+    );
+}
+
+pub fn del_contrib(env: &Env, id: u32, payer: &Address, on_behalf_of: &Address, cycle: u32) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("delcont")),
+        (id, payer.clone(), on_behalf_of.clone(), cycle),
+    );
 }

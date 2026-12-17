@@ -19,6 +19,8 @@ pub enum DataKey {
     OpenCircles(Address),
     /// Vec<Address> custom payout order set by creator — persistent storage.
     PayoutOrder(u32),
+    /// Approved delegate for a member: (circle_id, member, delegate) — persistent.
+    DelegateApproval(u32, Address, Address),
 }
 
 #[contracttype]
@@ -40,6 +42,8 @@ pub enum CircleStatus {
     Active,
     Completed,
     Cancelled,
+    /// Circle paused after a full-default event; can be resumed by admin.
+    Stalled,
 }
 
 #[contracttype]
@@ -84,6 +88,10 @@ pub struct Circle {
     /// Fraction of the slashed amount paid to the settlement caller as a
     /// keeper incentive, expressed in basis points (100 = 1 %). 0 disables.
     pub keeper_reward_bps: u32,
+    /// Timestamp when the circle was stalled (admin-set). None while not Stalled.
+    pub full_default_at: Option<u64>,
+    /// Parent circle id for group circles. None for standalone circles.
+    pub parent_circle_id: Option<u32>,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the

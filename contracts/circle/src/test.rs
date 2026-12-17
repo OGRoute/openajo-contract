@@ -1,14 +1,16 @@
 #![cfg(test)]
 
 use crate::{
-    types::{CircleParams, CircleStatus},
+    errors::Error,
+    types::{CircleParams, CircleStatus, MemberState},
     CircleContract, CircleContractClient,
 };
+use crate::MIN_PERIOD_SECS;
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, Events, Ledger},
     token::{StellarAssetClient, TokenClient},
-    vec, Address, Env, IntoVal, Symbol, Val, Vec,
+    vec, Address, BytesN, Env, IntoVal, Symbol, Val, Vec,
 };
 
 pub(crate) const CONTRIB: i128 = 100;
@@ -80,6 +82,8 @@ pub(crate) fn create_full_circle(f: &Fixture) -> u32 {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -340,6 +344,8 @@ fn leave_refunds_and_cancel_refunds_all() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -370,6 +376,8 @@ fn cancel_records_ended_at() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -400,6 +408,8 @@ fn cancel_zeroes_refunded_deposits() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -437,6 +447,8 @@ fn double_join_panics() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -484,6 +496,8 @@ fn contribute_on_open_circle_panics_bad_status() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -540,6 +554,8 @@ fn non_creator_cancel_panics() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -560,6 +576,8 @@ fn creator_leave_panics() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -580,10 +598,14 @@ fn create_bad_params_panics() {
         &DEPOSIT,
         &1,
         &PERIOD,
-        &None,
+        &None::<BytesN<32>>,
         &0u64,
+        &false,
+        &false,
+        &0u32,
     );
 }
+
 
 #[test]
 fn zero_deposit_create_and_join_need_no_balance() {
@@ -597,143 +619,8 @@ fn zero_deposit_create_and_join_need_no_balance() {
         &0,
         &2,
         &PERIOD,
-        &None,
+        &None::<BytesN<32>>,
         &0u64,
-    );
-    f.client.join(&id, &b);
-    assert_eq!(f.token.balance(&a), 0);
-    assert_eq!(f.token.balance(&b), 0);
-    assert_eq!(f.token.balance(&f.client.address), 0);
-    assert_eq!(f.client.get_circle(&id).status, CircleStatus::Active);
-}
-
-#[test]
-#[should_panic]
-fn create_zero_contribution_panics() {
-    let f = setup();
-    let a = &f.members[0];
-    f.client
-        .create_circle(a, &f.token.address, &0, &DEPOSIT, &3, &PERIOD, &None, &0u64);
-}
-
-#[test]
-#[should_panic]
-fn create_negative_deposit_panics() {
-    let f = setup();
-    let a = &f.members[0];
-    f.client.create_circle(
-        a,
-        &f.token.address,
-        &CONTRIB,
-        &-1,
-        &3,
-        &PERIOD,
-        &None,
-        &0u64,
-    );
-}
-
-#[test]
-#[should_panic]
-fn create_size_one_panics() {
-    let f = setup();
-    let a = &f.members[0];
-    f.client.create_circle(
-        a,
-        &f.token.address,
-        &CONTRIB,
-        &DEPOSIT,
-        &1,
-        &PERIOD,
-        &None,
-        &0u64,
-    );
-}
-
-#[test]
-#[should_panic]
-fn create_short_period_panics() {
-    let f = setup();
-    let a = &f.members[0];
-    f.client.create_circle(
-        a,
-        &f.token.address,
-        &CONTRIB,
-        &DEPOSIT,
-        &3,
-        &(MIN_PERIOD_SECS - 1),
-        &None,
-        &0u64,
-    );
-}
-
-#[test]
-fn create_min_contribution_accepted() {
-    let f = setup();
-    let a = &f.members[0];
-    let id = f
-        .client
-        .create_circle(a, &f.token.address, &1, &DEPOSIT, &3, &PERIOD, &None, &0u64);
-    assert_eq!(f.client.get_circle(&id).contribution, 1);
-}
-
-#[test]
-fn create_zero_deposit_accepted() {
-    let f = setup();
-    let a = &f.members[0];
-    let id = f
-        .client
-        .create_circle(a, &f.token.address, &CONTRIB, &0, &3, &PERIOD, &None, &0u64);
-    assert_eq!(f.client.get_circle(&id).deposit, 0);
-    assert_eq!(f.token.balance(a), 1_000);
-}
-
-#[test]
-fn create_min_size_accepted() {
-    let f = setup();
-    let a = &f.members[0];
-    let id = f.client.create_circle(
-        a,
-        &f.token.address,
-        &CONTRIB,
-        &DEPOSIT,
-        &2,
-        &PERIOD,
-        &None,
-        &0u64,
-    );
-    assert_eq!(f.client.get_circle(&id).size, 2);
-}
-
-#[test]
-fn create_min_period_accepted() {
-    let f = setup();
-    let a = &f.members[0];
-    let id = f.client.create_circle(
-        a,
-        &f.token.address,
-        &CONTRIB,
-        &DEPOSIT,
-        &3,
-        &MIN_PERIOD_SECS,
-        &None,
-        &0u64,
-    );
-    assert_eq!(f.client.get_circle(&id).period_secs, MIN_PERIOD_SECS);
-}
-
-#[test]
-fn zero_deposit_create_and_join_need_no_balance() {
-    let f = setup();
-    let a = Address::generate(&f.env);
-    let b = Address::generate(&f.env);
-    let id = f.client.create_circle(
-        &a,
-        &f.token.address,
-        &CONTRIB,
-        &0,
-        &2,
-        &PERIOD,
         &false,
         &false,
         &0u32,
@@ -757,6 +644,8 @@ fn create_zero_contribution_panics() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -775,6 +664,8 @@ fn create_negative_deposit_panics() {
         &-1,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -793,6 +684,8 @@ fn create_size_one_panics() {
         &DEPOSIT,
         &1,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -811,6 +704,8 @@ fn create_short_period_panics() {
         &DEPOSIT,
         &3,
         &(MIN_PERIOD_SECS - 1),
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -828,6 +723,8 @@ fn create_min_contribution_accepted() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -846,6 +743,8 @@ fn create_zero_deposit_accepted() {
         &0,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -866,6 +765,8 @@ fn create_min_size_accepted() {
         &DEPOSIT,
         &2,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -884,6 +785,8 @@ fn create_min_period_accepted() {
         &DEPOSIT,
         &3,
         &MIN_PERIOD_SECS,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -944,6 +847,8 @@ fn join_cancelled_circle_panics_bad_status() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -982,6 +887,8 @@ fn leave_by_non_member_panics_not_member() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1066,6 +973,8 @@ fn create_circle_requires_creator_auth() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1084,6 +993,8 @@ fn create_circle_requires_creator_auth() {
                     DEPOSIT,
                     3u32,
                     PERIOD,
+                    None::<BytesN<32>>,
+                    0u64,
                     false,
                     false,
                     0u32,
@@ -1106,6 +1017,8 @@ fn create_circle_zero_deposit_requires_creator_auth() {
         &0,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1125,6 +1038,8 @@ fn create_circle_zero_deposit_requires_creator_auth() {
                     0i128,
                     3u32,
                     PERIOD,
+                    None::<BytesN<32>>,
+                    0u64,
                     false,
                     false,
                     0u32,
@@ -1147,6 +1062,8 @@ fn join_requires_member_auth() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1177,6 +1094,8 @@ fn leave_requires_member_auth() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1210,6 +1129,8 @@ fn cancel_requires_creator_auth() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1311,6 +1232,11 @@ fn grace_period_delays_slashing_through_its_boundary() {
         &3,
         &PERIOD,
         &grace_secs,
+        &None::<BytesN<32>>,
+        &0u64,
+        &false,
+        &false,
+        &0u32,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -1321,14 +1247,14 @@ fn grace_period_delays_slashing_through_its_boundary() {
 
     f.env.ledger().with_mut(|l| l.timestamp = deadline);
     assert_eq!(
-        f.client.try_settle_cycle(&id),
+        f.client.try_settle_cycle(&id, &f.members[0]),
         Err(Ok(Error::NotDue.into()))
     );
     f.env
         .ledger()
         .with_mut(|l| l.timestamp = deadline + grace_secs);
     assert_eq!(
-        f.client.try_settle_cycle(&id),
+        f.client.try_settle_cycle(&id, &f.members[0]),
         Err(Ok(Error::NotDue.into()))
     );
     assert_eq!(f.client.get_member(&id, c).deposit_remaining, DEPOSIT);
@@ -1336,7 +1262,7 @@ fn grace_period_delays_slashing_through_its_boundary() {
     f.env
         .ledger()
         .with_mut(|l| l.timestamp = deadline + grace_secs + 1);
-    assert_eq!(f.client.try_settle_cycle(&id), Ok(Ok(())));
+    assert_eq!(f.client.try_settle_cycle(&id, &f.members[0]), Ok(Ok(())));
     assert_eq!(
         f.client.get_member(&id, c).deposit_remaining,
         DEPOSIT - CONTRIB
@@ -1356,6 +1282,11 @@ fn member_can_contribute_during_grace_without_being_slashed() {
         &3,
         &PERIOD,
         &grace_secs,
+        &None::<BytesN<32>>,
+        &0u64,
+        &false,
+        &false,
+        &0u32,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -1367,7 +1298,7 @@ fn member_can_contribute_during_grace_without_being_slashed() {
         .ledger()
         .with_mut(|l| l.timestamp = deadline + grace_secs);
     f.client.contribute(&id, c);
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
 
     assert_eq!(f.client.get_circle(&id).slashed_total, 0);
     assert_eq!(f.client.get_member(&id, c).deposit_remaining, DEPOSIT);
@@ -1386,6 +1317,8 @@ fn min_size_two_member_lifecycle() {
         &DEPOSIT,
         &2,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1445,6 +1378,8 @@ fn zero_deposit_lifecycle_miss_defaults_immediately() {
         &0,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1531,6 +1466,8 @@ fn cancel_immediately_after_creation_refunds_the_creator() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1650,6 +1587,8 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1657,7 +1596,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
     f.client.join(&id1, b);
     let id2 = f
         .client
-        .create_circle(b, &t2.address, &C2, &D2, &2, &P2, &false, &false, &0u32);
+        .create_circle(b, &t2.address, &C2, &D2, &2, &P2, &None::<BytesN<32>>, &0u64, &false, &false, &0u32);
     f.client.join(&id1, c);
     f.client.join(&id2, c);
     assert_eq!((id1, id2), (0, 1));
@@ -1790,7 +1729,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
 
 /// A fresh address funded with 1_000 units, for scenarios needing more than
 /// the fixture's three members.
-fn funded_member(f: &Fixture) -> Address {
+pub(crate) fn funded_member(f: &Fixture) -> Address {
     let m = Address::generate(&f.env);
     StellarAssetClient::new(&f.env, &f.token.address).mint(&m, &1_000);
     m
@@ -1815,6 +1754,8 @@ fn partial_slash_then_default_on_second_miss_with_fractional_deposit() {
         &D,
         &4,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1916,6 +1857,8 @@ fn leave_preserves_join_order_of_remaining_members() {
         &DEPOSIT,
         &5,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -1992,6 +1935,8 @@ fn rejoin_after_leaving_starts_fresh_at_the_end() {
         &DEPOSIT,
         &4,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2061,6 +2006,8 @@ fn remove_member_refunds_exactly_and_preserves_order() {
         &DEPOSIT,
         &4,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2106,6 +2053,8 @@ fn remove_member_emits_event() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2143,6 +2092,8 @@ fn remove_member_requires_creator_auth() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2177,6 +2128,8 @@ fn non_creator_remove_member_panics_not_creator() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2207,6 +2160,8 @@ fn creator_cannot_remove_self() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2227,6 +2182,8 @@ fn remove_member_non_member_panics_not_member() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2367,6 +2324,8 @@ fn create_with_insufficient_balance_reverts_atomically() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2397,6 +2356,8 @@ fn create_with_insufficient_balance_reverts_atomically() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2415,6 +2376,8 @@ fn join_with_insufficient_balance_reverts_atomically() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2523,6 +2486,8 @@ fn settle_cycle_on_cancelled_circle_panics_bad_status() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2598,6 +2563,8 @@ fn views_match_state_at_every_lifecycle_stage() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2846,6 +2813,8 @@ fn create_circle_extends_persistent_ttl() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2878,6 +2847,8 @@ fn join_extends_persistent_ttl() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2907,6 +2878,8 @@ fn leave_extends_persistent_ttl() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -2932,6 +2905,8 @@ fn cancel_extends_persistent_ttl() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -3115,7 +3090,7 @@ fn swap_positions_rejects_defaulted_member() {
         (
             f.client.address.clone(),
             payout_topics,
-            (id, a.clone(), 3 * CONTRIB, 0u32).into_val(&f.env),
+            (id, a.clone(), 3 * CONTRIB, 0u32, 0i128).into_val(&f.env),
         ),
         (f.client.address.clone(), settle_topics, settle_data),
     ];
@@ -3145,6 +3120,8 @@ fn settle_cycle_emits_settle_event_no_recipient() {
         &DEPOSIT,
         &2,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -3245,6 +3222,8 @@ fn is_member_true_for_member_false_for_non_member() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -3268,6 +3247,8 @@ fn is_member_false_after_leave() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -3305,17 +3286,26 @@ fn has_paid_false_before_contribute() {
 #[test]
 fn has_paid_true_after_contribute() {
     let f = setup();
-    let [a, b, c] = &f.members;
-    let id = create_full_circle(&f);
-
+    let [a, _b, _c] = &f.members;
+    // Zero-deposit circle: c defaults immediately on the first missed cycle.
+    let id = f.client.create_circle(
+        a,
+        &f.token.address,
+        &CONTRIB,
+        &0,
+        &3,
+        &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
+        &false,
+        &false,
+        &0u32,
+    );
+    f.client.join(&id, &f.members[1]);
+    f.client.join(&id, &f.members[2]);
+    assert!(!f.client.has_paid(&id, a));
     f.client.contribute(&id, a);
-    f.client.contribute(&id, b);
-    advance_past_deadline(&f, id);
-    f.client.settle_cycle(&id);
-    assert!(f.client.get_member(&id, c).defaulted);
-
-    let r = f.client.try_swap_positions(&id, a, c);
-    assert_eq!(r, Err(Ok(crate::errors::Error::CannotSwap.into())));
+    assert!(f.client.has_paid(&id, a));
 }
 
 // ---- Issue #48: protocol fee ----------------------------------------------
@@ -3333,7 +3323,7 @@ fn set_fee_stores_config() {
     }
     // Pot = 3 * 100 = 300; fee = 300 * 500/10000 = 15.
     let before = f.token.balance(&fee_recv);
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     let after = f.token.balance(&fee_recv);
     assert_eq!(after - before, 15);
     // Recipient (a) gets pot minus fee = 285.
@@ -3360,7 +3350,7 @@ fn zero_fee_means_no_deduction() {
         for m in f.members.iter() {
             f.client.contribute(&id, m);
         }
-        f.client.settle_cycle(&id);
+        f.client.settle_cycle(&id, &f.members[0]);
     }
     for m in f.members.iter() {
         assert_eq!(f.token.balance(m), 1_000);
@@ -3386,6 +3376,9 @@ fn meta_stored_and_returned() {
         &PERIOD,
         &Some(meta.clone()),
         &0u64,
+        &false,
+        &false,
+        &0u32,
     );
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.meta, Some(meta));
@@ -3416,8 +3409,11 @@ fn start_at_delays_activation_timestamp() {
         &DEPOSIT,
         &3,
         &PERIOD,
-        &None,
+        &None::<BytesN<32>>,
         &future,
+        &false,
+        &false,
+        &0u32,
     );
     f.client.join(&id, b);
     f.client.join(&id, c); // fills the circle
@@ -3444,8 +3440,11 @@ fn start_at_in_past_uses_now() {
         &DEPOSIT,
         &3,
         &PERIOD,
-        &None,
+        &None::<BytesN<32>>,
         &past,
+        &false,
+        &false,
+        &0u32,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -3469,8 +3468,11 @@ fn contribute_blocked_before_start_at() {
         &DEPOSIT,
         &3,
         &PERIOD,
-        &None,
+        &None::<BytesN<32>>,
         &future,
+        &false,
+        &false,
+        &0u32,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -3488,6 +3490,7 @@ fn contribute_blocked_before_start_at() {
     assert!(!f.client.has_paid(&id, c));
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+}
 
 #[test]
 #[should_panic(expected = "Error(Contract, #1)")]
@@ -3498,7 +3501,7 @@ fn create_circle_before_initialize_panics() {
     let client = CircleContractClient::new(&env, &circle_id);
     let admin = Address::generate(&env);
     let sac = env.register_stellar_asset_contract_v2(admin.clone());
-    client.create_circle(&admin, &sac.address(), &CONTRIB, &DEPOSIT, &3, &PERIOD);
+    client.create_circle(&admin, &sac.address(), &CONTRIB, &DEPOSIT, &3, &PERIOD, &None::<BytesN<32>>, &0u64, &false, &false, &0u32);
 }
 
 // ---- Keeper reward (#43) --------------------------------------------------
@@ -3516,6 +3519,8 @@ fn keeper_receives_reward_from_slashes_not_from_contributions() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &KEEPER_BPS,
@@ -3557,6 +3562,8 @@ fn keeper_reward_is_zero_when_no_slashes_occur() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &KEEPER_BPS,
@@ -3592,6 +3599,8 @@ fn auto_settle_triggers_when_last_active_member_pays() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &true, // auto_settle
         &false,
         &0u32,
@@ -3621,6 +3630,8 @@ fn auto_settle_does_not_fire_when_not_all_paid() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &true,
         &false,
         &0u32,
@@ -3647,6 +3658,8 @@ fn randomize_order_still_ensures_every_member_receives_once() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &true, // randomize_order
         &0u32,
@@ -3681,6 +3694,8 @@ fn set_payout_order_changes_recipient_sequence() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -3737,6 +3752,8 @@ fn set_payout_order_with_wrong_length_panics() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -3760,6 +3777,8 @@ fn set_payout_order_after_first_cycle_panics() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -3780,4 +3799,128 @@ fn set_payout_order_after_first_cycle_panics() {
         a,
         &soroban_sdk::vec![&f.env, c.clone(), b.clone(), a.clone()],
     );
+}
+
+// ---- Issue #268: Recoverable circles (stall / resume) ---------------------
+
+#[test]
+fn admin_can_resume_stalled_circle_after_timelock() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let id = create_full_circle(&f);
+    // Stall the active circle.
+    f.client.stall_circle(&id);
+    let circle = f.client.get_circle(&id);
+    assert_eq!(circle.status, crate::types::CircleStatus::Stalled);
+    let stalled_at = circle.full_default_at.unwrap();
+    // Advance past the 24-hour lock.
+    f.env.ledger().with_mut(|l| l.timestamp = stalled_at + crate::RESUME_TIMELOCK_SECS + 1);
+    f.client.resume_circle(&id);
+    let circle = f.client.get_circle(&id);
+    assert_eq!(circle.status, crate::types::CircleStatus::Active);
+    assert_eq!(circle.current_cycle, 1);
+    assert!(circle.full_default_at.is_none());
+    let _ = (a, b, c);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #20)")]
+fn resume_circle_fails_before_timelock_expires() {
+    let f = setup();
+    let id = create_full_circle(&f);
+    f.client.stall_circle(&id);
+    // Try to resume immediately — should panic with TimeLockActive (#20).
+    f.client.resume_circle(&id);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")]
+fn resume_circle_fails_on_active_circle() {
+    let f = setup();
+    let id = create_full_circle(&f);
+    // Circle is Active, not Stalled → BadStatus (#4).
+    f.client.resume_circle(&id);
+}
+
+// ---- Issue #269: Transfer circle membership -------------------------------
+
+#[test]
+fn transfer_membership_swaps_slot() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let id = create_full_circle(&f);
+    let new_member = funded_member(&f);
+    // Transfer b's membership to new_member.
+    f.client.transfer_membership(&id, b, &new_member);
+    let members = f.client.get_members(&id);
+    assert!(members.contains(&new_member));
+    assert!(!members.contains(b));
+    // new_member inherited b's MemberState.
+    assert!(!f.client.get_member(&id, &new_member).received);
+    let _ = (a, c);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #5)")]
+fn transfer_membership_fails_if_new_member_already_joined() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let id = create_full_circle(&f);
+    // c is already a member → AlreadyMember (#5).
+    f.client.transfer_membership(&id, b, c);
+    let _ = a;
+}
+
+// ---- Issue #270: Delegate contribution ------------------------------------
+
+#[test]
+fn delegate_can_contribute_on_behalf_of_member() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let delegate = funded_member(&f);
+    let id = create_full_circle(&f);
+    // b approves delegate.
+    f.client.approve_delegate(&id, b, &delegate);
+    // delegate pays on behalf of b.
+    f.client.contribute_for(&id, &delegate, b);
+    assert!(f.client.has_paid(&id, b));
+    let _ = (a, c);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #21)")]
+fn contribute_for_fails_without_approval() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let delegate = funded_member(&f);
+    let id = create_full_circle(&f);
+    // No approve_delegate call → NotDelegate (#21).
+    f.client.contribute_for(&id, &delegate, b);
+    let _ = (a, c);
+}
+
+// ---- Issue #272: Group circles --------------------------------------------
+
+#[test]
+fn child_circle_has_parent_circle_id() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let parent_id = create_full_circle(&f);
+    let child_id = f.client.create_circle_in_group(
+        a,
+        &f.token.address,
+        &CONTRIB,
+        &DEPOSIT,
+        &3,
+        &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
+        &false,
+        &false,
+        &0u32,
+        &parent_id,
+    );
+    let child = f.client.get_circle(&child_id);
+    assert_eq!(child.parent_circle_id, Some(parent_id));
+    let _ = (b, c);
 }

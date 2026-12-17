@@ -52,7 +52,7 @@ fn get_unpaid_excludes_defaulted_members() {
         f.client.contribute(&id, a);
         f.client.contribute(&id, b);
         advance_past_deadline(&f, id);
-        f.client.settle_cycle(&id);
+        f.client.settle_cycle(&id, &f.members[0]);
     }
     assert!(f.client.get_member(&id, c).defaulted);
     // c is defaulted: it must not appear in the unpaid list for cycle 2.
@@ -82,13 +82,13 @@ fn next_recipient_advances_in_join_order() {
     for m in f.members.iter() {
         f.client.contribute(&id, m);
     }
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert_eq!(f.client.next_recipient(&id), Some(b.clone()));
     // Settle cycle 1: b receives.
     for m in f.members.iter() {
         f.client.contribute(&id, m);
     }
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert_eq!(f.client.next_recipient(&id), Some(c.clone()));
 }
 
@@ -99,14 +99,14 @@ fn next_recipient_skips_defaulted_members() {
     // Zero-deposit circle: a single missed payment defaults the member immediately.
     let id = f
         .client
-        .create_circle(a, &f.token.address, &CONTRIB, &0, &3, &PERIOD);
+        .create_circle(a, &f.token.address, &CONTRIB, &0, &3, &PERIOD, &None::<soroban_sdk::BytesN<32>>, &0u64, &false, &false, &0u32);
     f.client.join(&id, b);
     f.client.join(&id, c);
     // Cycle 0: a and c pay; b misses and defaults at once (deposit = 0).
     f.client.contribute(&id, a);
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     // a received the pot; b defaulted without receiving.
     assert!(f.client.get_member(&id, a).received);
     assert!(f.client.get_member(&id, b).defaulted);
@@ -123,7 +123,7 @@ fn next_recipient_is_none_when_all_active_members_received() {
         for m in f.members.iter() {
             f.client.contribute(&id, m);
         }
-        f.client.settle_cycle(&id);
+        f.client.settle_cycle(&id, &f.members[0]);
     }
     // Circle completed; every member has received.
     assert_eq!(f.client.next_recipient(&id), None);
@@ -169,7 +169,7 @@ fn is_due_false_for_open_circle() {
     let [a, _b, _c] = &f.members;
     let id = f
         .client
-        .create_circle(a, &f.token.address, &CONTRIB, &DEPOSIT, &3, &PERIOD);
+        .create_circle(a, &f.token.address, &CONTRIB, &DEPOSIT, &3, &PERIOD, &None::<soroban_sdk::BytesN<32>>, &0u64, &false, &false, &0u32);
     assert!(!f.client.is_due(&id));
 }
 
@@ -181,7 +181,7 @@ fn is_due_false_for_completed_circle() {
         for m in f.members.iter() {
             f.client.contribute(&id, m);
         }
-        f.client.settle_cycle(&id);
+        f.client.settle_cycle(&id, &f.members[0]);
     }
     // Well past the last deadline, but Completed is not Active.
     advance_past_deadline(&f, id);
@@ -192,16 +192,20 @@ fn is_due_false_for_completed_circle() {
 fn is_due_ignores_defaulted_members_when_all_active_paid() {
     let f = setup();
     let [a, b, c] = &f.members;
-    let id = create_full_circle(&f);
-    // Default c over two missed cycles.
-    for _ in 0..2 {
-        f.client.contribute(&id, a);
-        f.client.contribute(&id, b);
-        advance_past_deadline(&f, id);
-        f.client.settle_cycle(&id);
-    }
+    // Use deposit = CONTRIB-1 so c defaults after a single missed cycle.
+    let id = f.client.create_circle(
+        a, &f.token.address, &CONTRIB, &(CONTRIB - 1), &3, &PERIOD,
+        &None::<soroban_sdk::BytesN<32>>, &0u64, &false, &false, &0u32,
+    );
+    f.client.join(&id, b);
+    f.client.join(&id, c);
+    // Cycle 0: a and b pay; c misses → c defaults (deposit 99 < contrib 100).
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert!(f.client.get_member(&id, c).defaulted);
-    // Cycle 2: only a and b are active. Both pay → due before the deadline.
+    // Cycle 1: only a and b are active. Both pay → due before the deadline.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     assert!(f.client.is_due(&id));
@@ -239,7 +243,7 @@ fn pot_preview_caps_slash_at_deposit_when_deposit_is_less_than_contribution() {
     // Zero-deposit circle: an unpaid member contributes 0 to the pot.
     let id = f
         .client
-        .create_circle(a, &f.token.address, &CONTRIB, &0, &3, &PERIOD);
+        .create_circle(a, &f.token.address, &CONTRIB, &0, &3, &PERIOD, &None::<soroban_sdk::BytesN<32>>, &0u64, &false, &false, &0u32);
     f.client.join(&id, b);
     f.client.join(&id, c);
     // Only a and b pay; c's slash = min(0, 100) = 0.
@@ -260,7 +264,7 @@ fn pot_preview_partial_deposit_slash() {
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert_eq!(
         f.client.get_member(&id, c).deposit_remaining,
         DEPOSIT - CONTRIB
@@ -275,17 +279,24 @@ fn pot_preview_partial_deposit_slash() {
 fn pot_preview_excludes_defaulted_members() {
     let f = setup();
     let [a, b, c] = &f.members;
-    let id = create_full_circle(&f);
-    // Default c over two missed cycles.
-    for _ in 0..2 {
-        f.client.contribute(&id, a);
-        f.client.contribute(&id, b);
-        advance_past_deadline(&f, id);
-        f.client.settle_cycle(&id);
-    }
+    // Use deposit = CONTRIB-1 so c defaults after a single missed cycle.
+    let id = f.client.create_circle(
+        a, &f.token.address, &CONTRIB, &(CONTRIB - 1), &3, &PERIOD,
+        &None::<soroban_sdk::BytesN<32>>, &0u64, &false, &false, &0u32,
+    );
+    f.client.join(&id, b);
+    f.client.join(&id, c);
+    // Cycle 0: a and b pay; c misses → c defaults (deposit 99 < contrib 100).
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert!(f.client.get_member(&id, c).defaulted);
-    // Cycle 2: neither a nor b has paid yet; c is excluded.
-    // pot_preview = min(150, 100) [a] + min(150, 100) [b] = 200.
+    // Cycle 1: a and b pay; c is defaulted and excluded.
+    // pot_preview for paid members uses contribution, not deposit.
+    // pot_preview = contribution[a] + contribution[b] = 200.
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
     assert_eq!(f.client.pot_preview(&id), 2 * CONTRIB);
 }
 
@@ -297,12 +308,12 @@ fn pot_preview_zero_when_no_active_members_remain() {
     // Use a zero-deposit circle so every miss is an immediate default.
     let id = f
         .client
-        .create_circle(a, &f.token.address, &CONTRIB, &0, &3, &PERIOD);
+        .create_circle(a, &f.token.address, &CONTRIB, &0, &3, &PERIOD, &None::<soroban_sdk::BytesN<32>>, &0u64, &false, &false, &0u32);
     f.client.join(&id, b);
     f.client.join(&id, c);
     // Cycle 0: nobody pays. All three default at the deadline.
     advance_past_deadline(&f, id);
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     // All defaulted; contract holds nothing.
     assert!(f.client.get_member(&id, a).defaulted);
     assert!(f.client.get_member(&id, b).defaulted);

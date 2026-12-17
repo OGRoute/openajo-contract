@@ -13,8 +13,9 @@
 //! 3. A terminal circle (completed or cancelled) leaves the contract empty.
 
 use crate::test::{
-    advance_past_deadline, create_full_circle, params, setup, Fixture, CONTRIB, DEPOSIT,
+    advance_past_deadline, create_full_circle, params, setup, Fixture, CONTRIB, DEPOSIT, PERIOD,
 };
+use soroban_sdk::BytesN;
 
 /// Total tokens held by the three members in the fixture.
 fn circulating(f: &Fixture) -> i128 {
@@ -161,6 +162,8 @@ fn supply_is_conserved_through_leaving_and_cancelling() {
         &DEPOSIT,
         &3,
         &PERIOD,
+        &None::<BytesN<32>>,
+        &0u64,
         &false,
         &false,
         &0u32,
@@ -197,6 +200,7 @@ mod generated {
     use crate::test_utils::{advance_past_deadline_sized, setup_sized, SizedFixture};
     use crate::types::CircleStatus;
     use proptest::prelude::*;
+    use soroban_sdk::BytesN;
 
     const MINT: i128 = 100_000;
 
@@ -221,6 +225,8 @@ mod generated {
             &deposit,
             &(size as u32),
             &3600,
+            &None::<BytesN<32>>,
+            &0u64,
             &false,
             &false,
             &0u32,
