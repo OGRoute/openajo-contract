@@ -24,6 +24,7 @@ Topic namespace: `circle`.
 | `join` | `(id: u32, member: Address)` | A member joins |
 | `remove` | `(id: u32, member: Address)` | The creator removes a member from an open circle |
 | `start` | `id: u32` | The circle activates (fills to `size`) |
+| `circle_activated` | `(id: u32, started_at: u64, member_count: u32)` | The circle transitions `Open` → `Active` when the last member joins (#233); `started_at` is the effective start (`max(join timestamp, start_at)`) and `member_count` equals the circle's `size`. Emitted alongside `start`, which is retained for existing consumers |
 | `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes |
 | `slash` | `(id: u32, member: Address, amount: i128)` | A deposit is slashed to cover a miss |
 | `default` | `(id: u32, member: Address)` | A member's bond ran short and they defaulted |

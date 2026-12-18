@@ -12,7 +12,9 @@ permissionless by design.
 
 Callable once, by anyone. Stores the admin address and the `reputation` contract
 id this instance reports to, and emits a `circle`/`init` event with both. Calling
-it twice reverts with `AlreadyInitialized`.
+it twice reverts with `AlreadyInitialized`. A zero `reputation` address (contract
+or account form) reverts with `BadParams` (#234): settlement reports outcomes to
+that contract, so storing a zero address would only fail mid-settlement.
 
 Deploy wiring calls this immediately after deployment — see
 [Deploy to testnet](../building/deploy.md).
@@ -73,7 +75,9 @@ limit.
 ### `join(circle_id, member)`
 
 Escrows `member`'s deposit and appends them to the join order. Requires `member`
-auth. **Activates the circle automatically** when it reaches `size`.
+auth. **Activates the circle automatically** when it reaches `size`, emitting a
+`circle`/`circle_activated` event with `(circle_id, started_at, member_count)`
+(#233) alongside the legacy bare-id `circle`/`start` event.
 
 Reverts: `NotFound`, `BadStatus` (not `Open`), `AlreadyMember`, `CircleFull`.
 
@@ -221,6 +225,9 @@ indexer.
 | `get_circle(circle_id) -> Circle` | Full circle record. Reverts `NotFound`. |
 | `get_members(circle_id) -> Vec<Address>` | Members in join order, or shuffle order after randomized activation. |
 | `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`, `misses`, `exited`. |
+| `get_deposit_remaining(circle_id, member) -> i128` | The member's remaining escrowed deposit (their `deposit_remaining`); `0` for an unknown circle or member. Read-only — does not extend TTL (#235). |
+| `get_circles(start, limit) -> Vec<(u32, Circle)>` | One page of circles by id. Ids are dense (`0 .. total_circles-1`) and cancelled circles stay in the page with status `Cancelled`, so pages are full (`min(limit, 50)`) until the id range ends — a short page means exhausted, never sparse (#236). |
+| `get_circles_paged(start, limit) -> (Vec<(u32, Circle)>, bool)` | As `get_circles`, plus `has_more`: whether more circle ids exist beyond the returned page (#236). |
 | `get_member_contributed(circle_id, member) -> bool` | Whether the member paid in the current cycle; false for unknown circles or non-members. |
 | `get_payout_order(circle_id) -> Vec<Address>` | Full payout queue, including randomized or explicitly configured order; empty for unknown circles. |
 | `cycle_deadline(circle_id) -> u64` | Unix seconds by which the current cycle must settle. |
