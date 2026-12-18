@@ -12,7 +12,7 @@
 //! change (openajo-contract#12 / openajo-app#22) rather than riding along with
 //! an SDK bump. The deprecated call is deliberate until then.
 
-use soroban_sdk::{symbol_short, Address, Env, Symbol, Vec};
+use soroban_sdk::{symbol_short, Address, BytesN, Env, Symbol, Vec};
 
 /// Emitted once when the contract is initialized, with the admin that took
 /// control and the reputation contract it reports to.
@@ -201,5 +201,32 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
     env.events().publish(
         (symbol_short!("circle"), symbol_short!("feewdraw")),
         (recipient.clone(), amount),
+    );
+}
+
+/// Emitted when the admin replaces the contract Wasm (#30). `new_wasm_hash`
+/// is the hash installed with `env.deployer().update_current_contract_wasm`.
+pub fn upgrade(env: &Env, new_wasm_hash: &BytesN<32>) {
+    env.events().publish(
+        (symbol_short!("circle"), Symbol::new(env, "upgrade")),
+        new_wasm_hash.clone(),
+    );
+}
+
+/// Emitted when the current admin proposes a new admin (#32). The proposal
+/// takes effect only after `accept_admin` is called by `new_admin`.
+pub fn admin_proposed(env: &Env, new_admin: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), Symbol::new(env, "propose_admin")),
+        new_admin.clone(),
+    );
+}
+
+/// Emitted when the proposed admin accepts the transfer and becomes the
+/// stored admin (#32).
+pub fn admin_accepted(env: &Env, new_admin: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), Symbol::new(env, "accept_admin")),
+        new_admin.clone(),
     );
 }

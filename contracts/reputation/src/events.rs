@@ -6,7 +6,7 @@
 //! still used under soroban-sdk 28.
 
 use crate::types::Reputation;
-use soroban_sdk::{symbol_short, Address, Bytes, Env};
+use soroban_sdk::{symbol_short, Address, Bytes, BytesN, Env, Symbol};
 
 /// Emitted once when the contract is initialized, so monitors can see which
 /// admin took control and detect front-running.
@@ -66,5 +66,32 @@ pub fn correction(
             after.clone(),
             reason_hash.clone(),
         ),
+    );
+}
+
+/// Emitted when the admin replaces the contract Wasm (#31). `new_wasm_hash`
+/// is the hash installed with `env.deployer().update_current_contract_wasm`.
+pub fn upgrade(env: &Env, new_wasm_hash: &BytesN<32>) {
+    env.events().publish(
+        (symbol_short!("rep"), Symbol::new(env, "upgrade")),
+        new_wasm_hash.clone(),
+    );
+}
+
+/// Emitted when the current admin proposes a new admin (#33). The proposal
+/// takes effect only after `accept_admin` is called by `new_admin`.
+pub fn admin_proposed(env: &Env, new_admin: &Address) {
+    env.events().publish(
+        (symbol_short!("rep"), Symbol::new(env, "propose_admin")),
+        new_admin.clone(),
+    );
+}
+
+/// Emitted when the proposed admin accepts the transfer and becomes the
+/// stored admin (#33).
+pub fn admin_accepted(env: &Env, new_admin: &Address) {
+    env.events().publish(
+        (symbol_short!("rep"), Symbol::new(env, "accept_admin")),
+        new_admin.clone(),
     );
 }

@@ -5,6 +5,8 @@ use soroban_sdk::{contracttype, Address};
 pub enum DataKey {
     /// Admin address — manages the reporter allow-list. Instance storage.
     Admin,
+    /// Proposed next admin awaiting acceptance — instance storage.
+    PendingAdmin,
     /// Configured record TTL in ledgers, applied to reputation records on
     /// write and on read-refresh. Absent = the default long TTL window.
     /// Instance storage.

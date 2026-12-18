@@ -50,4 +50,10 @@ pub enum Error {
     /// create_circle attempted with a token that is not on the allow-list while
     /// the allow-list is enabled (#260).
     TokenNotAllowed = 22,
+    /// Raised by admin-only functions taking an `admin` argument (`upgrade`,
+    /// `propose_admin`) when it does not match the stored admin (#30, #32).
+    NotAdmin = 23,
+    /// Raised by `accept_admin` when there is no pending admin or when the
+    /// caller is not the proposed admin (#32).
+    NotPendingAdmin = 24,
 }
