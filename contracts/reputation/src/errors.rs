@@ -16,4 +16,7 @@ pub enum Error {
     BatchTooLarge = 5,
     /// Raised by `set_reporter` when `reporter` is a plain account instead of a contract.
     NotContractAddress = 6,
+    /// Raised by `accept_admin` when there is no pending admin or when the
+    /// caller is not the proposed admin (#33).
+    NotPendingAdmin = 7,
 }

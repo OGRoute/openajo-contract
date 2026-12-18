@@ -31,6 +31,10 @@ Topic namespace: `circle`.
 | `payout` | `(id: u32, recipient: Address, amount: i128, cycle: u32)` | The pot is paid out |
 | `complete` | `id: u32` | The circle completes |
 | `cancel` | `id: u32` | An open circle is cancelled |
+| `exited` | `(id: u32, member: Address, refund: i128)` | A member is exited after reaching `max_misses` |
+| `upgrade` | `new_wasm_hash: BytesN<32>` | The admin replaces the contract Wasm |
+| `propose_admin` | `new_admin: Address` | The admin proposes a new admin |
+| `accept_admin` | `new_admin: Address` | The proposed admin accepts the transfer |
 
 Note that `start`, `complete`, and `cancel` publish a bare `u32`, not a tuple —
 they carry only the circle id. The others publish tuples.
@@ -44,6 +48,10 @@ Topic namespace: `rep`.
 | `init` | `admin: Address` (bare value) | The contract is initialized |
 | `complete` | `(member: Address, context: u64)` | A completion is recorded |
 | `default` | `(member: Address, context: u64)` | A default is recorded |
+| `correct` | `(member, before, after, reason_hash)` | The admin corrects a record |
+| `upgrade` | `new_wasm_hash: BytesN<32>` | The admin replaces the contract Wasm |
+| `propose_admin` | `new_admin: Address` | The admin proposes a new admin |
+| `accept_admin` | `new_admin: Address` | The proposed admin accepts the transfer |
 
 `context` is the reporting circle's id (`0` when a reporter has no circle
 context). It lets the indexer attribute an outcome to a circle without changing
