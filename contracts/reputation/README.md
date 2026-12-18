@@ -64,8 +64,14 @@ admin.
 | --- | --- |
 | `report_completion(reporter, member, context)` | Adds one completed circle and records the time |
 | `report_default(reporter, member, context)` | Adds one default and records the time |
+| `batch_report_completion(reporter, members, context)` | The same, for every address in `members`, in one call (#225) |
+| `batch_report_default(reporter, members, context)` | The same, for every address in `members`, in one call (#225) |
 
-Both take the same parameters. Auth: `reporter`.
+All four take the same parameters, with the batch pair taking
+`members: Vec<Address>` where the single pair takes `member: Address`. A batch
+is equivalent to the matching sequence of single calls — same counters, same
+history records, same one event per member — and a repeated address counts
+once per occurrence. An empty `members` records nothing. Auth: `reporter`.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -81,6 +87,8 @@ Anyone can call these.
 | --- | --- | --- |
 | `get_reputation(member) -> Reputation` | `member: Address`: whose record to read | The member's record; all zeroes if there is none |
 | `get_reputations(members) -> Vec<Reputation>` | `members: Vec<Address>`: up to 50 addresses | One record per address, in the same order |
+| `get_history(member, offset, limit) -> Vec<ReputationRecord>` | `member: Address`: whose history to read<br>`offset: u32`: 0-based start<br>`limit: u32`: page size, clamped to 100 | One page of recorded outcomes, oldest first; empty for an unknown member or an offset past the end |
+| `get_history_len(member) -> u32` | `member: Address`: whose history to measure | How many outcomes have been recorded; `0` if there are none |
 | `score(member) -> u32` | `member: Address`: whose score to read | Share of circles completed, in basis points (`0` to `10_000`); `0` if there is no history |
 | `is_reporter(address) -> bool` | `address: Address`: address to check | Whether the address is an allowed reporter |
 | `get_admin() -> Address` | none | The admin |
@@ -89,6 +97,12 @@ Anyone can call these.
 `Reputation` has the fields `completed: u32`, `defaulted: u32`,
 `last_completed_at: Option<u64>` and `last_defaulted_at: Option<u64>`. The times
 are Unix seconds.
+
+`ReputationRecord` has the fields `outcome: Outcome` (`Completed` or
+`Defaulted`), `context: u64` (the reporting circle's id) and `at: u64` (Unix
+seconds). Records are appended by the report entry points only: `correct`
+adjusts the counters in `Reputation` and leaves the history alone, so after a
+correction the two can legitimately disagree.
 
 ## Storage layout
 
@@ -100,9 +114,11 @@ Keys are the variants of `DataKey` in [`src/types.rs`](src/types.rs).
 | `Reporter(address)` | persistent | `bool` | Whether the contract may report |
 | `RepV2(address)` | persistent | `Reputation` | A member's record |
 | `Rep(address)` | persistent | `ReputationV1` | Old record without timestamps; copied to `RepV2` on first read and no longer written |
+| `HistLen(address)` | persistent | `u32` | How many history records the member has; absent means none |
+| `HistRec(address, index)` | persistent | `ReputationRecord` | One recorded outcome, by 0-based insertion index |
 
-Writing or reading a `RepV2` entry extends its lifetime to about 175 days once
-less than about 150 days remain. `Reporter` entries are extended to about 30
+Writing or reading a `RepV2`, `HistLen` or `HistRec` entry extends its lifetime
+to about 175 days once less than about 150 days remain. `Reporter` entries are extended to about 30
 days when set and when an allowed reporter reports.
 
 ## Events

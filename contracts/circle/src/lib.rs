@@ -104,6 +104,14 @@ pub const MAX_CIRCLE_SIZE: u32 = 500;
 /// Hard cap on the protocol fee: 10 % (1 000 basis points).
 pub const MAX_FEE_BPS: u32 = 1_000;
 
+/// Upper bound on a circle's `slash_bps`: 10 000 basis points, the whole
+/// missed contribution (#228).
+///
+/// A circle may slash less than a missed contribution but never more — the
+/// deposit prices default, it is not a punitive pool. `create_circle*`
+/// reverts `BadParams` above this bound.
+pub const MAX_SLASH_BPS: u32 = 10_000;
+
 /// Hard cap on the keeper reward: 5 % (500 basis points) of the amount
 /// slashed in a cycle (#218).
 ///
@@ -121,6 +129,11 @@ pub const MAX_KEEPER_REWARD_BPS: u32 = 500;
 pub trait ReputationIface {
     fn report_completion(env: Env, reporter: Address, member: Address, context: u64);
     fn report_default(env: Env, reporter: Address, member: Address, context: u64);
+    /// Report a completion for several members in one cross-contract call
+    /// (#225). Settlement uses this instead of one call per member.
+    fn batch_report_completion(env: Env, reporter: Address, members: Vec<Address>, context: u64);
+    /// Report a default for several members in one cross-contract call (#225).
+    fn batch_report_default(env: Env, reporter: Address, members: Vec<Address>, context: u64);
     /// A member's reputation score on a 0–100 scale, used by the `min_score`
     /// join gate (#263).
     fn get_score(env: Env, member: Address) -> u32;
@@ -234,6 +247,8 @@ impl CircleContract {
             keeper_reward_bps,
             0,
             None,
+            MAX_SLASH_BPS,
+            0,
         )
     }
 
@@ -270,6 +285,8 @@ impl CircleContract {
             keeper_reward_bps,
             0,
             None,
+            MAX_SLASH_BPS,
+            0,
         )
     }
 
@@ -292,6 +309,8 @@ impl CircleContract {
             0,
             params.max_misses,
             params.min_score,
+            params.slash_bps,
+            params.post_payout_lock_secs,
         )
     }
 
@@ -358,11 +377,61 @@ impl CircleContract {
         storage::write_circle(&env, circle_id, &circle);
     }
 
-    /// Member only, while Open, not the creator: exit and reclaim the deposit.
+    /// Member only, not the creator: exit the circle and reclaim what is left
+    /// of the deposit.
+    ///
+    /// While the circle is `Open` this removes the member outright and refunds
+    /// the whole deposit; the remaining members keep their join order, so
+    /// payout order is unchanged.
+    ///
+    /// On an `Active` circle (#227) only a member who has **already received
+    /// their pot** may leave, and only once the circle's
+    /// `post_payout_lock_secs` has elapsed since that payout — otherwise this
+    /// reverts `BadStatus`. Such a member is marked `exited` rather than
+    /// removed from the members list, exactly as the `max_misses` exit does:
+    /// they leave the rotation, the rest of their deposit is returned, and
+    /// `circle`/`exited` is emitted. The lock is what stops a recipient from
+    /// taking the pot and walking out of the remaining cycles the moment they
+    /// are paid.
+    ///
+    /// Every other case reverts `BadStatus`: an `Active` member still owed a
+    /// payout, a `Completed` or `Cancelled` circle, and a non-member. The
+    /// creator can never leave (`IsCreator` while `Open`, `BadStatus`
+    /// afterwards) — they cancel instead, which is only possible while `Open`.
     pub fn leave(env: Env, circle_id: u32, member: Address) {
         member.require_auth();
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_circle_open(&circle, &env);
+        if circle.status != CircleStatus::Open {
+            // #227: the one non-Open exit — a paid-out member past the lock.
+            if circle.status == CircleStatus::Active
+                && member != circle.creator
+                && Self::is_member(env.clone(), circle_id, member.clone())
+            {
+                let mut state = storage::read_member(&env, circle_id, &member);
+                if state.received {
+                    let unlock_at = state
+                        .received_at
+                        .saturating_add(circle.post_payout_lock_secs);
+                    if env.ledger().timestamp() < unlock_at {
+                        panic_with_error!(&env, Error::BadStatus);
+                    }
+                    let refund = state.deposit_remaining;
+                    if refund > 0 {
+                        token::Client::new(&env, &circle.token).transfer(
+                            &env.current_contract_address(),
+                            &member,
+                            &refund,
+                        );
+                        state.deposit_remaining = 0;
+                    }
+                    state.exited = true;
+                    storage::write_member(&env, circle_id, &member, &state);
+                    events::exited(&env, circle_id, &member, refund);
+                    return;
+                }
+            }
+            panic_with_error!(&env, Error::BadStatus);
+        }
         validation::validate_not_creator(&circle, &member, &env);
         let mut members = storage::read_members(&env, circle_id);
         let state = storage::read_member(&env, circle_id, &member);
@@ -888,6 +957,8 @@ fn create_circle_inner(
     keeper_reward_bps: u32,
     max_misses: u32,
     min_score: Option<u32>,
+    slash_bps: u32,
+    post_payout_lock_secs: u64,
 ) -> u32 {
     creator.require_auth();
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
@@ -896,6 +967,12 @@ fn create_circle_inner(
     // creator could set `keeper_reward_bps` to 10 000 and drain every
     // slashed unit to whoever calls `settle_cycle`.
     if keeper_reward_bps > MAX_KEEPER_REWARD_BPS {
+        panic_with_error!(&env, Error::BadParams);
+    }
+
+    // #228: a circle may slash a fraction of a missed contribution, never
+    // more than the whole of it.
+    if slash_bps > MAX_SLASH_BPS {
         panic_with_error!(&env, Error::BadParams);
     }
 
@@ -981,6 +1058,8 @@ fn create_circle_inner(
         max_misses,
         min_score,
         carried_pot: 0,
+        slash_bps,
+        post_payout_lock_secs,
     };
     storage::write_circle(&env, id, &circle);
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
@@ -1013,3 +1092,4 @@ mod test_limits;
 mod test_features;
 
 mod test_issues_217_218_223_224;
+mod test_issues_225_227_228;

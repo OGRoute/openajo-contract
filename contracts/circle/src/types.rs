@@ -112,6 +112,16 @@ pub struct Circle {
     /// settled cycle's pot so skipping a payout does not strand funds or
     /// lose member contributions. 0 unless a cycle was skipped.
     pub carried_pot: i128,
+    /// Fraction of a missed contribution taken from the member's deposit at
+    /// settlement, in basis points (#228). 10 000 = the whole contribution,
+    /// which is the default and the behaviour before this field existed;
+    /// 5 000 = half; 0 = no slash at all. Capped at
+    /// [`MAX_SLASH_BPS`](crate::MAX_SLASH_BPS).
+    pub slash_bps: u32,
+    /// How long after receiving the pot a member must stay in the circle
+    /// before they may `leave`, in seconds (#227). 0 = no lock. See
+    /// [`MemberState::received_at`].
+    pub post_payout_lock_secs: u64,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -129,6 +139,11 @@ pub struct CircleParams {
     /// Minimum reputation score (0–100) required to join; `None` = open to all.
     /// See [`Circle::min_score`] (#263).
     pub min_score: Option<u32>,
+    /// See [`Circle::slash_bps`]. 10 000 = slash the full missed
+    /// contribution (#228).
+    pub slash_bps: u32,
+    /// See [`Circle::post_payout_lock_secs`]. 0 = no lock (#227).
+    pub post_payout_lock_secs: u64,
 }
 
 #[contracttype]
@@ -143,6 +158,11 @@ pub struct MemberState {
     /// by `settle_cycle`. An exited member is out of the rotation like a
     /// defaulted one, but had what was left of their deposit returned.
     pub exited: bool,
+    /// Ledger timestamp when this member's turn was consumed — when they
+    /// were paid the pot, or when `force_skip_cycle` forfeited their turn
+    /// (#227). 0 while `received` is false. The circle's
+    /// `post_payout_lock_secs` is measured from here.
+    pub received_at: u64,
 }
 
 impl MemberState {
@@ -154,6 +174,7 @@ impl MemberState {
             defaulted: false,
             misses: 0,
             exited: false,
+            received_at: 0,
         }
     }
 

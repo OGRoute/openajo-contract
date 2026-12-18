@@ -98,7 +98,13 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `creator` | `Address` | Creates the circle and becomes its first member |
-| `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above |
+| `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above, plus `max_misses`, `min_score`, `slash_bps` and `post_payout_lock_secs` |
+
+`CircleParams` is where new circle settings live, so it is the only way to set
+`slash_bps` (the fraction of a missed contribution taken from the deposit, in
+basis points; `10_000` = all of it, which is what the other constructors use)
+and `post_payout_lock_secs` (how long after being paid a member must stay
+before they may `leave`; `0` = no lock).
 
 ### While a circle is `Open`
 
@@ -113,6 +119,7 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 
 | Function | Auth | Parameters | What it does |
 | --- | --- | --- | --- |
+| `leave(circle_id, member)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: a member who has already been paid, not the creator | Marks the member `exited` and returns what is left of their deposit, once `post_payout_lock_secs` has elapsed since their payout. Reverts `BadStatus` inside the lock window, and for any member still owed a payout |
 | `contribute(circle_id, member)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: paying member | Pays the member's contribution for the current cycle |
 | `settle_cycle(circle_id, keeper)` | none | `circle_id: u32`: circle to settle<br>`keeper: Address`: receives the keeper reward, if any | Slashes missed contributions, pays the pot, then starts the next cycle or completes the circle. Callable once everyone has paid, or after the deadline plus `grace_secs` |
 | `set_payout_order(circle_id, creator, order)` | `creator` and every member who has not defaulted | `circle_id: u32`: the circle<br>`creator: Address`: its creator<br>`order: Vec<Address>`: every member exactly once | Replaces the payout order. Only before the first cycle settles |
