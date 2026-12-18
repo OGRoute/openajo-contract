@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, BytesN};
+use soroban_sdk::{contracttype, Address, Bytes, BytesN};
 
 #[contracttype]
 #[derive(Clone)]
@@ -107,6 +107,14 @@ pub struct Circle {
     /// imposes no gate, so anyone may join. Checked against the `reputation`
     /// contract's `get_score` at join time (#263).
     pub min_score: Option<u32>,
+    /// Human-readable UTF-8 name, limited to 64 bytes.
+    pub name: Bytes,
+    /// Optional human-readable UTF-8 description, limited to 256 bytes.
+    pub description: Option<Bytes>,
+    /// Whether joining requires a valid invite code.
+    pub invite_only: bool,
+    /// SHA-256 hash of the current invite code, when one has been set.
+    pub invite_hash: Option<BytesN<32>>,
     /// Contributions already escrowed for cycles the admin skipped with
     /// `force_skip_cycle` (#224), raw token units. Added to the next
     /// settled cycle's pot so skipping a payout does not strand funds or
@@ -129,6 +137,12 @@ pub struct CircleParams {
     /// Minimum reputation score (0–100) required to join; `None` = open to all.
     /// See [`Circle::min_score`] (#263).
     pub min_score: Option<u32>,
+    /// Human-readable UTF-8 name, limited to 64 bytes.
+    pub name: Bytes,
+    /// Optional human-readable UTF-8 description, limited to 256 bytes.
+    pub description: Option<Bytes>,
+    /// When true, joining requires an invite code set by the creator.
+    pub invite_only: bool,
 }
 
 #[contracttype]

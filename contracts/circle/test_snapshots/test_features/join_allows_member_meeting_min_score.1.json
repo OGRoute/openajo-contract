@@ -177,6 +177,20 @@
                     },
                     {
                       "key": {
+                        "symbol": "description"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "invite_only"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "max_misses"
                       },
                       "val": {
@@ -189,6 +203,14 @@
                       },
                       "val": {
                         "u32": 100
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "name"
+                      },
+                      "val": {
+                        "bytes": ""
                       }
                     },
                     {
@@ -612,6 +634,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "description"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "ended_at"
                     },
                     "val": {
@@ -624,6 +652,20 @@
                     },
                     "val": {
                       "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "invite_hash"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "invite_only"
+                    },
+                    "val": {
+                      "bool": false
                     }
                   },
                   {
@@ -654,6 +696,14 @@
                     },
                     "val": {
                       "u32": 100
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "name"
+                    },
+                    "val": {
+                      "bytes": ""
                     }
                   },
                   {

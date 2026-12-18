@@ -8,9 +8,9 @@ pub enum Error {
     NotInitialized = 1,
     /// Raised by `initialize` when it has already been called.
     AlreadyInitialized = 2,
-    /// Raised by every function taking a `circle_id`, except `get_member`, `swap_positions` and `is_member`, for an unknown id.
+    /// Raised by functions taking a `circle_id` for an unknown id, except views that explicitly return false or an empty result.
     NotFound = 3,
-    /// Raised by `join`, `leave`, `remove_member` and `cancel` unless Open, by `contribute`, `settle_cycle` and `set_payout_order` unless Active, and by `set_payout_order` after cycle 0.
+    /// Raised by open-only lifecycle and metadata actions, and by active-only actions when the circle has the wrong status.
     BadStatus = 4,
     /// Raised by `join` when the address is already in the circle.
     AlreadyMember = 5,
@@ -26,7 +26,7 @@ pub enum Error {
     NotDue = 10,
     /// Raised by `leave` and `remove_member` when the member is the creator, who must `cancel` instead.
     IsCreator = 11,
-    /// Raised by the `create_circle*` functions when contribution < 1, deposit < 0, size < 2 or period_secs < `MIN_PERIOD_SECS`.
+    /// Raised by create/update actions for invalid parameters, including invalid UTF-8 or oversized circle metadata.
     BadParams = 12,
     /// Raised by `remove_member`, `cancel` and `set_payout_order` when the `creator` argument is not the circle's creator.
     NotCreator = 13,
@@ -50,4 +50,6 @@ pub enum Error {
     /// create_circle attempted with a token that is not on the allow-list while
     /// the allow-list is enabled (#260).
     TokenNotAllowed = 22,
+    /// join attempted without a valid invite code for an invite-only circle.
+    Unauthorized = 23,
 }

@@ -718,7 +718,7 @@ fn create_circle_with_params_uses_bundle_and_defaults() {
     let a = &f.members[0];
     let id = f
         .client
-        .create_circle_with_params(a, &params(&f.token.address, 3));
+        .create_circle_with_params(a, &params(&f.env, &f.token.address, 3));
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.contribution, CONTRIB);
     assert_eq!(circle.deposit, DEPOSIT);

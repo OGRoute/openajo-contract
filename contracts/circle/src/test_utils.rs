@@ -8,7 +8,7 @@ use crate::{types::CircleParams, CircleContract, CircleContractClient};
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
-    Address, Env,
+    Address, Bytes, Env,
 };
 
 pub(crate) const CONTRIB: i128 = 100;
@@ -62,7 +62,7 @@ pub(crate) fn setup<'a>() -> Fixture<'a> {
 }
 
 /// Arguments for `create_circle_with_params` using the fixture defaults.
-pub(crate) fn params(token: &Address, size: u32) -> CircleParams {
+pub(crate) fn params(env: &Env, token: &Address, size: u32) -> CircleParams {
     CircleParams {
         token: token.clone(),
         contribution: CONTRIB,
@@ -71,6 +71,9 @@ pub(crate) fn params(token: &Address, size: u32) -> CircleParams {
         period_secs: PERIOD,
         max_misses: 0,
         min_score: None,
+        name: Bytes::new(env),
+        description: None,
+        invite_only: false,
     }
 }
 

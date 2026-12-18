@@ -69,7 +69,7 @@ fn create_with_params_above_max_circle_size_panics_bad_params() {
     let f = setup();
     let r = f.client.try_create_circle_with_params(
         &f.members[0],
-        &params(&f.token.address, MAX_CIRCLE_SIZE + 1),
+        &params(&f.env, &f.token.address, MAX_CIRCLE_SIZE + 1),
     );
     assert_eq!(r, Err(Ok(Error::BadParams.into())));
 }
@@ -110,7 +110,7 @@ fn create_with_params_below_min_contribution_panics_bad_params() {
     f.client.set_min_contribution(&(CONTRIB + 1));
     let r = f
         .client
-        .try_create_circle_with_params(&f.members[0], &params(&f.token.address, 3));
+        .try_create_circle_with_params(&f.members[0], &params(&f.env, &f.token.address, 3));
     assert_eq!(r, Err(Ok(Error::BadParams.into())));
 }
 
@@ -203,6 +203,9 @@ fn create_max_misses_circle(f: &Fixture, max_misses: u32) -> u32 {
             period_secs: PERIOD,
             max_misses,
             min_score: None,
+            name: soroban_sdk::Bytes::new(&f.env),
+            description: None,
+            invite_only: false,
         },
     );
     f.client.join(&id, b);
@@ -442,7 +445,7 @@ fn member_whose_deposit_runs_out_at_the_limit_defaults_rather_than_exits() {
         a,
         &CircleParams {
             max_misses: 2,
-            ..params(&f.token.address, 3)
+            ..params(&f.env, &f.token.address, 3)
         },
     );
     f.client.join(&id, b);

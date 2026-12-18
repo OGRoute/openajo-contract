@@ -33,9 +33,10 @@ members cannot be slashed until the ledger timestamp is strictly later than
 Members may contribute during the grace period until settlement occurs.
 
 `CircleParams` is a struct of `token`, `contribution`, `deposit`, `size`,
-`period_secs` and `max_misses`, so new circle settings can be added without
-growing the argument list; `create_circle_with_params(creator, params)` takes
-it. Requires `creator` auth. Reverts `BadParams` unless:
+`period_secs`, `max_misses`, `min_score`, `name`, `description` and
+`invite_only`, so new circle settings can be added without growing the argument
+list; `create_circle_with_params(creator, params)` takes it. Requires `creator`
+auth. Reverts `BadParams` unless:
 
 | Parameter | Rule |
 | --- | --- |
@@ -45,8 +46,17 @@ it. Requires `creator` auth. Reverts `BadParams` unless:
 | `period_secs` | `>= MIN_PERIOD_SECS` (`3600`, one hour) |
 | `grace_secs` | Any `u64` value for `create_circle_with_grace`; `0` for `create_circle` |
 | `max_misses` | Any `u32`; `0` (no limit) except through `create_circle_with_params` |
+| `name` | UTF-8 bytes, at most 64 bytes |
+| `description` | Optional UTF-8 bytes, at most 256 bytes |
+| `invite_only` | `true` requires the creator to set an invite hash before other members join |
 
 `token` is the SAC address of the asset the circle runs in.
+The older `create_circle` and `create_circle_with_grace` entry points use an
+empty name, no description and `invite_only = false`.
+
+When `invite_only` is true, the creator must set an invite-code hash before
+anyone else can join. The code itself is the 32-byte value whose SHA-256 hash
+is stored on-chain.
 
 `MAX_CIRCLE_SIZE` exists because `settle_cycle` walks every member several
 times, so its cost grows with the circle; the cap keeps one settlement inside
@@ -66,6 +76,23 @@ Escrows `member`'s deposit and appends them to the join order. Requires `member`
 auth. **Activates the circle automatically** when it reaches `size`.
 
 Reverts: `NotFound`, `BadStatus` (not `Open`), `AlreadyMember`, `CircleFull`.
+
+### `join_circle(circle_id, member, invite_code: Option<BytesN<32>>)`
+
+Like `join`, with an optional invite code. Invite-only circles require a code
+whose SHA-256 hash matches the hash set by the creator; missing or incorrect
+codes revert `Unauthorized`. Non-invite circles ignore the supplied code.
+
+### `update_circle_metadata(circle_id, creator, name, description)`
+
+The creator can update the name and optional description while the circle is
+Open. The same 64-byte name and 256-byte description limits apply as at
+creation. Requires `creator` auth.
+
+### `set_invite_code(circle_id, creator, hash)`
+
+The creator can set or rotate the SHA-256 hash used for an invite-only circle
+while it is Open. Requires `creator` auth.
 
 ## Leaving and cancelling (Open circles only)
 
@@ -192,8 +219,10 @@ indexer.
 | Function | Returns |
 | --- | --- |
 | `get_circle(circle_id) -> Circle` | Full circle record. Reverts `NotFound`. |
-| `get_members(circle_id) -> Vec<Address>` | Members in join order (= payout order). |
+| `get_members(circle_id) -> Vec<Address>` | Members in join order, or shuffle order after randomized activation. |
 | `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`, `misses`, `exited`. |
+| `get_member_contributed(circle_id, member) -> bool` | Whether the member paid in the current cycle; false for unknown circles or non-members. |
+| `get_payout_order(circle_id) -> Vec<Address>` | Full payout queue, including randomized or explicitly configured order; empty for unknown circles. |
 | `cycle_deadline(circle_id) -> u64` | Unix seconds by which the current cycle must settle. |
 | `total_circles() -> u32` | Count of circles ever created. Ids are `0 .. total-1`. |
 
@@ -214,6 +243,10 @@ struct Circle {
     current_cycle: u32,    // 0-based
     slashed_total: i128,   // raw units, sum of all slashes in settle_cycle
     ended_at: u64,         // set on completion or cancel; 0 until then
+    name: Bytes,           // UTF-8, at most 64 bytes
+    description: Option<Bytes>, // UTF-8, at most 256 bytes
+    invite_only: bool,
+    invite_hash: Option<BytesN<32>>,
 }
 
 struct MemberState {

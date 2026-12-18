@@ -77,8 +77,8 @@ mod validation;
 
 use errors::Error;
 use soroban_sdk::{
-    contract, contractclient, contractimpl, panic_with_error, token, vec, Address, BytesN, Env,
-    String, Vec,
+    contract, contractclient, contractimpl, panic_with_error, token, vec, Address, Bytes, BytesN,
+    Env, String, Vec,
 };
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
@@ -113,6 +113,10 @@ pub const MAX_FEE_BPS: u32 = 1_000;
 /// reverts with `BadParams` above this bound — analogous to
 /// [`MAX_FEE_BPS`] for the protocol fee.
 pub const MAX_KEEPER_REWARD_BPS: u32 = 500;
+
+/// Maximum UTF-8 byte lengths for circle metadata.
+pub const MAX_CIRCLE_NAME_BYTES: u32 = 64;
+pub const MAX_CIRCLE_DESCRIPTION_BYTES: u32 = 256;
 
 /// Minimal interface of the `reputation` contract (same workspace).
 /// `context` is this circle's id, recorded in the reputation event so an
@@ -219,7 +223,7 @@ impl CircleContract {
         keeper_reward_bps: u32,
     ) -> u32 {
         create_circle_inner(
-            env,
+            env.clone(),
             creator,
             token,
             contribution,
@@ -234,6 +238,9 @@ impl CircleContract {
             keeper_reward_bps,
             0,
             None,
+            Bytes::new(&env),
+            None,
+            false,
         )
     }
 
@@ -255,7 +262,7 @@ impl CircleContract {
         keeper_reward_bps: u32,
     ) -> u32 {
         create_circle_inner(
-            env,
+            env.clone(),
             creator,
             token,
             contribution,
@@ -270,6 +277,9 @@ impl CircleContract {
             keeper_reward_bps,
             0,
             None,
+            Bytes::new(&env),
+            None,
+            false,
         )
     }
 
@@ -292,69 +302,51 @@ impl CircleContract {
             0,
             params.max_misses,
             params.min_score,
+            params.name,
+            params.description,
+            params.invite_only,
         )
     }
 
     /// Member only: join an Open circle, escrowing the deposit. Activates the
     /// circle when it reaches `size`.
     pub fn join(env: Env, circle_id: u32, member: Address) {
-        member.require_auth();
+        join_circle_inner(env, circle_id, member, None);
+    }
+
+    /// Member only: join an Open circle, supplying an invite code when required.
+    pub fn join_circle(env: Env, circle_id: u32, member: Address, invite_code: Option<BytesN<32>>) {
+        join_circle_inner(env, circle_id, member, invite_code);
+    }
+
+    /// Creator only, while Open: update the circle's name and description.
+    pub fn update_circle_metadata(
+        env: Env,
+        circle_id: u32,
+        creator: Address,
+        name: Bytes,
+        description: Option<Bytes>,
+    ) {
+        creator.require_auth();
         let mut circle = storage::read_circle(&env, circle_id);
+        validation::validate_is_creator(&circle, &creator, &env);
         validation::validate_circle_open(&circle, &env);
-        let mut members = storage::read_members(&env, circle_id);
-        validation::validate_not_member(&members, &member, &env);
-        validation::validate_not_full(&members, circle.size, &env);
+        validation::validate_circle_metadata(&name, &description, &env);
+        circle.name = name;
+        circle.description = description;
+        storage::write_circle(&env, circle_id, &circle);
+    }
 
-        // #263: enforce the circle's reputation gate, if one is set. The score
-        // comes from the reputation contract on a 0–100 scale; a joiner below
-        // the threshold is rejected before any funds move.
-        if let Some(min) = circle.min_score {
-            let config = storage::read_config(&env);
-            let rep = ReputationClient::new(&env, &config.reputation);
-            if rep.get_score(&member) < min {
-                panic_with_error!(&env, Error::ScoreTooLow);
-            }
+    /// Creator only, while Open: set or rotate an invite-only circle's code hash.
+    pub fn set_invite_code(env: Env, circle_id: u32, creator: Address, hash: BytesN<32>) {
+        creator.require_auth();
+        let mut circle = storage::read_circle(&env, circle_id);
+        validation::validate_is_creator(&circle, &creator, &env);
+        validation::validate_circle_open(&circle, &env);
+        if !circle.invite_only {
+            panic_with_error!(&env, Error::BadStatus);
         }
-
-        if circle.deposit > 0 {
-            token::Client::new(&env, &circle.token).transfer(
-                &member,
-                env.current_contract_address(),
-                &circle.deposit,
-            );
-        }
-        members.push_back(member.clone());
-        storage::write_members(&env, circle_id, &members);
-        storage::write_member(&env, circle_id, &member, &MemberState::new(circle.deposit));
-        events::join(&env, circle_id, &member);
-
-        if members.len() == circle.size {
-            circle.status = CircleStatus::Active;
-            let now = env.ledger().timestamp();
-            circle.started_at = core::cmp::max(now, circle.start_at);
-            // Randomise payout order at activation if requested.
-            if circle.randomize_order {
-                let n = members.len();
-                let mut i = n;
-                while i > 1 {
-                    i -= 1;
-                    let j = env.prng().gen_range::<u64>(0..=i as u64) as u32;
-                    let a = members.get_unchecked(i);
-                    let b = members.get_unchecked(j);
-                    members.set(i, b);
-                    members.set(j, a);
-                }
-                storage::write_members(&env, circle_id, &members);
-            }
-            events::start(&env, circle_id);
-            // Circle activated: decrement creator's open circle count.
-            let open_key = DataKey::OpenCircles(circle.creator.clone());
-            let open_count: u32 = env.storage().persistent().get(&open_key).unwrap_or(0);
-            if open_count > 0 {
-                env.storage().persistent().set(&open_key, &(open_count - 1));
-                extend_persistent(&env, &open_key);
-            }
-        }
+        circle.invite_hash = Some(hash);
         storage::write_circle(&env, circle_id, &circle);
     }
 
@@ -777,6 +769,33 @@ impl CircleContract {
         storage::is_paid(&env, circle_id, circle.current_cycle, &member)
     }
 
+    /// Returns whether `member` has contributed during the current cycle.
+    /// Unknown circles and non-members return false. This reads temporary
+    /// storage directly and does not extend its TTL.
+    pub fn get_member_contributed(env: Env, circle_id: u32, member: Address) -> bool {
+        if !env.storage().persistent().has(&DataKey::Circle(circle_id))
+            || !env
+                .storage()
+                .persistent()
+                .has(&DataKey::Member(circle_id, member.clone()))
+        {
+            return false;
+        }
+        let circle = storage::read_circle(&env, circle_id);
+        storage::is_paid(&env, circle_id, circle.current_cycle, &member)
+    }
+
+    /// Returns payout order: an explicitly configured order when present,
+    /// otherwise the join order (already shuffled at activation if requested).
+    /// Unknown circles return an empty vector.
+    pub fn get_payout_order(env: Env, circle_id: u32) -> Vec<Address> {
+        if !env.storage().persistent().has(&DataKey::Circle(circle_id)) {
+            return Vec::new(&env);
+        }
+        storage::read_payout_order(&env, circle_id)
+            .unwrap_or_else(|| storage::read_members(&env, circle_id))
+    }
+
     /// Returns the CARGO_PKG_VERSION of this build as a string.
     pub fn version(env: Env) -> String {
         String::from_str(&env, env!("CARGO_PKG_VERSION"))
@@ -888,9 +907,13 @@ fn create_circle_inner(
     keeper_reward_bps: u32,
     max_misses: u32,
     min_score: Option<u32>,
+    name: Bytes,
+    description: Option<Bytes>,
+    invite_only: bool,
 ) -> u32 {
     creator.require_auth();
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
+    validation::validate_circle_metadata(&name, &description, &env);
 
     // #218: cap the keeper reward the creator may configure. Without this a
     // creator could set `keeper_reward_bps` to 10 000 and drain every
@@ -980,6 +1003,10 @@ fn create_circle_inner(
         keeper_reward_bps,
         max_misses,
         min_score,
+        name,
+        description,
+        invite_only,
+        invite_hash: None,
         carried_pot: 0,
     };
     storage::write_circle(&env, id, &circle);
@@ -991,6 +1018,74 @@ fn create_circle_inner(
     extend_instance(&env);
     events::create(&env, id, &creator);
     id
+}
+
+fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Option<BytesN<32>>) {
+    member.require_auth();
+    let mut circle = storage::read_circle(&env, circle_id);
+    validation::validate_circle_open(&circle, &env);
+    let mut members = storage::read_members(&env, circle_id);
+    validation::validate_not_member(&members, &member, &env);
+    validation::validate_not_full(&members, circle.size, &env);
+
+    if circle.invite_only {
+        let valid_code = match (&circle.invite_hash, invite_code) {
+            (Some(expected), Some(code)) => {
+                env.crypto().sha256(&code.to_bytes()).to_bytes() == *expected
+            }
+            _ => false,
+        };
+        if !valid_code {
+            panic_with_error!(&env, Error::Unauthorized);
+        }
+    }
+
+    if let Some(min) = circle.min_score {
+        let config = storage::read_config(&env);
+        let rep = ReputationClient::new(&env, &config.reputation);
+        if rep.get_score(&member) < min {
+            panic_with_error!(&env, Error::ScoreTooLow);
+        }
+    }
+
+    if circle.deposit > 0 {
+        token::Client::new(&env, &circle.token).transfer(
+            &member,
+            env.current_contract_address(),
+            &circle.deposit,
+        );
+    }
+    members.push_back(member.clone());
+    storage::write_members(&env, circle_id, &members);
+    storage::write_member(&env, circle_id, &member, &MemberState::new(circle.deposit));
+    events::join(&env, circle_id, &member);
+
+    if members.len() == circle.size {
+        circle.status = CircleStatus::Active;
+        let now = env.ledger().timestamp();
+        circle.started_at = core::cmp::max(now, circle.start_at);
+        if circle.randomize_order {
+            let n = members.len();
+            let mut i = n;
+            while i > 1 {
+                i -= 1;
+                let j = env.prng().gen_range::<u64>(0..=i as u64) as u32;
+                let a = members.get_unchecked(i);
+                let b = members.get_unchecked(j);
+                members.set(i, b);
+                members.set(j, a);
+            }
+            storage::write_members(&env, circle_id, &members);
+        }
+        events::start(&env, circle_id);
+        let open_key = DataKey::OpenCircles(circle.creator.clone());
+        let open_count: u32 = env.storage().persistent().get(&open_key).unwrap_or(0);
+        if open_count > 0 {
+            env.storage().persistent().set(&open_key, &(open_count - 1));
+            extend_persistent(&env, &open_key);
+        }
+    }
+    storage::write_circle(&env, circle_id, &circle);
 }
 
 mod test;
@@ -1013,3 +1108,6 @@ mod test_limits;
 mod test_features;
 
 mod test_issues_217_218_223_224;
+
+#[cfg(test)]
+mod test_issues_219_220_221_222;

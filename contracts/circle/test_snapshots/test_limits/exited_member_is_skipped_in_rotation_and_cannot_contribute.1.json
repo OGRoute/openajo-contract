@@ -152,6 +152,20 @@
                     },
                     {
                       "key": {
+                        "symbol": "description"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "invite_only"
+                      },
+                      "val": {
+                        "bool": false
+                      }
+                    },
+                    {
+                      "key": {
                         "symbol": "max_misses"
                       },
                       "val": {
@@ -163,6 +177,14 @@
                         "symbol": "min_score"
                       },
                       "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "name"
+                      },
+                      "val": {
+                        "bytes": ""
+                      }
                     },
                     {
                       "key": {
@@ -929,6 +951,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "description"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "ended_at"
                     },
                     "val": {
@@ -941,6 +969,20 @@
                     },
                     "val": {
                       "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "invite_hash"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "invite_only"
+                    },
+                    "val": {
+                      "bool": false
                     }
                   },
                   {
@@ -970,6 +1012,14 @@
                       "symbol": "min_score"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "name"
+                    },
+                    "val": {
+                      "bytes": ""
+                    }
                   },
                   {
                     "key": {
