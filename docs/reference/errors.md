@@ -27,6 +27,8 @@ map against these numbers.
 | 13 | `NotCreator` | A non-creator tried a creator-only action |
 | 19 | `Exited` | The member was exited after reaching the circle's `max_misses` and cannot contribute or hold a payout position |
 | 23 | `Unauthorized` | `join_circle` used a missing or incorrect invite code for an invite-only circle |
+| 24 | `NotInvited` | `join` by an address the creator has not invited, on an invite-only circle with no invite code set (#38) |
+| 25 | `TooManyDefaults` | `join` by an address whose recorded defaults exceed the circle's `max_defaults` gate (#39) |
 
 ## `reputation`
 

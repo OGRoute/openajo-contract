@@ -15,6 +15,34 @@ here without a version bump.
 
 ### Added
 
+- **Interface change.** `circle`: creator-managed invite allow-list for
+  invite-only circles (#38). `invite(circle_id, creator, member)` (creator
+  only, while `Open`) records `DataKey::Invited(circle_id, member)`; an
+  invited address may `join` with no invite code, and the invitation is
+  consumed by joining. New error `NotInvited (24)` for an uninvited join to
+  an invite-only circle with no code hash set (an uninvited join where a code
+  hash *is* set still reverts `Unauthorized`); new `invite` event
+  `(id, creator, member)` and `is_invited` view.
+- **Interface change.** `circle`: optional `max_defaults` reputation gate on
+  `Circle`/`CircleParams` (#39). `None` (the default) imposes no gate — the
+  base layer stays open; `Some(n)` makes `join` read `reputation.get_reputation`
+  and revert `TooManyDefaults (25)` when the joiner's recorded defaults exceed
+  `n`. See `docs/design/reputation.md`.
+- **Interface addition.** `circle`: `contribute_for(circle_id, payer, member)`
+  (#40) — a sponsor authorizes and funds a member's contribution; the member
+  is marked paid and all member checks (defaulted/exited/already-paid) still
+  apply. Emits the usual `contrib` event plus a new `contrib_for` event
+  `(id, payer, member, cycle)`. Additive for existing indexer consumers; the
+  new event needs a linked indexer issue in `openajo-app`.
+- **Interface change.** `circle`: `prepay_contribution(circle_id, member,
+  cycles)` (#41) — escrow several cycles' contributions up front. Prepaid
+  cycles are stored in the new `MemberState.prepaid_cycles` field, applied
+  automatically when their cycle becomes current (settlement counts them as
+  paid), bounded by the cycles the circle has left, and refunded
+  (`prepaid_refunded` event) if the circle completes before they are consumed.
+  New `prepaid` event `(id, member, cycles, amount)` and `get_prepaid_cycles`
+  view.
+
 - **Interface change.** `circle`: `settle_if_due(circle_id, keeper) -> bool`, a
   permissionless crank for `auto_settle` circles. It settles exactly like
   `settle_cycle` (same events, same keeper reward) when the cycle is due, and

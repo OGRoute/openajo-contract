@@ -30,7 +30,13 @@
 //!    `deposit_remaining` back: the deposit minus any slashes.
 //!
 //! Between cycles the contract therefore holds, for each circle, exactly the
-//! sum of its members' `deposit_remaining`.
+//! sum of its members' `deposit_remaining` — plus, for circles using
+//! `prepay_contribution` (#41), each member's prepaid balance
+//! (`prepaid_cycles * contribution`) and any contribution a prepaid cycle
+//! has already been applied to for the unsettled current cycle. Prepaid
+//! balances are consumed one cycle at a time as those cycles become
+//! current, and whatever is left when a circle completes early is refunded
+//! at completion, so tokens are never stranded by prepayment.
 //!
 //! ## Worked example
 //!
@@ -82,7 +88,7 @@ use soroban_sdk::{
 };
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
-use types::{Circle, CircleParams, CircleStatus, GlobalConfig, MemberState};
+use types::{Circle, CircleParams, CircleStatus, GlobalConfig, MemberState, ReputationRecord};
 
 /// Maximum number of circles returned by `get_circles` per call.
 pub const MAX_PAGE_SIZE: u32 = 50;
@@ -128,6 +134,10 @@ pub trait ReputationIface {
     /// A member's reputation score on a 0–100 scale, used by the `min_score`
     /// join gate (#263).
     fn get_score(env: Env, member: Address) -> u32;
+    /// A member's full reputation record, used by the optional
+    /// `max_defaults` join gate (#39): the caller refuses a joiner whose
+    /// recorded `defaulted` count exceeds the circle's limit.
+    fn get_reputation(env: Env, member: Address) -> ReputationRecord;
 }
 
 #[contract]
@@ -238,6 +248,7 @@ impl CircleContract {
             keeper_reward_bps,
             0,
             None,
+            None,
             Bytes::new(&env),
             None,
             false,
@@ -277,6 +288,7 @@ impl CircleContract {
             keeper_reward_bps,
             0,
             None,
+            None,
             Bytes::new(&env),
             None,
             false,
@@ -302,6 +314,7 @@ impl CircleContract {
             0,
             params.max_misses,
             params.min_score,
+            params.max_defaults,
             params.name,
             params.description,
             params.invite_only,
@@ -348,6 +361,37 @@ impl CircleContract {
         }
         circle.invite_hash = Some(hash);
         storage::write_circle(&env, circle_id, &circle);
+    }
+
+    /// Creator only, while Open: invite `member` to an invite-only circle
+    /// by adding them to the creator-managed allow-list (#38). An invited
+    /// address may `join` without an invite code; the invitation is
+    /// consumed by that join, so the same address must be invited again to
+    /// rejoin after leaving. Inviting is idempotent for an address that
+    /// has not joined yet. Emits an `invite` event.
+    ///
+    /// Panics `NotCreator` for a non-creator caller, `BadStatus` unless the
+    /// circle is `Open` and `invite_only`, and `AlreadyMember` if `member`
+    /// is already in the circle (the creator included — they are member 0).
+    pub fn invite(env: Env, circle_id: u32, creator: Address, member: Address) {
+        creator.require_auth();
+        let circle = storage::read_circle(&env, circle_id);
+        validation::validate_is_creator(&circle, &creator, &env);
+        validation::validate_circle_open(&circle, &env);
+        if !circle.invite_only {
+            panic_with_error!(&env, Error::BadStatus);
+        }
+        let members = storage::read_members(&env, circle_id);
+        validation::validate_not_member(&members, &member, &env);
+        storage::write_invite(&env, circle_id, &member);
+        events::invite(&env, circle_id, &creator, &member);
+    }
+
+    /// Anyone: whether `member` currently holds an unused invitation to
+    /// circle `circle_id` (#38). False for unknown circles and addresses
+    /// that were never invited or have already joined on their invitation.
+    pub fn is_invited(env: Env, circle_id: u32, member: Address) -> bool {
+        storage::is_invited(&env, circle_id, &member)
     }
 
     /// Member only, while Open, not the creator: exit and reclaim the deposit.
@@ -450,44 +494,92 @@ impl CircleContract {
 
     /// Member only, while Active: pay this cycle's contribution.
     pub fn contribute(env: Env, circle_id: u32, member: Address) {
+        contribute_inner(env, circle_id, member.clone(), member, false);
+    }
+
+    /// Sponsor only, while Active: pay `member`'s contribution for this
+    /// cycle (#40). `payer` authorises and funds the transfer; `member` —
+    /// who need not sign, and may be travelling or otherwise offline — is
+    /// marked paid for the cycle. All of `contribute`'s member checks apply
+    /// to `member`: a defaulted or exited member is still rejected, as is a
+    /// member who has already paid (by any route) this cycle.
+    ///
+    /// Emits the usual `contrib` event for the credited member plus a
+    /// `contrib_for` event naming both addresses, so existing indexer
+    /// consumers are unaffected and new ones can attribute the payment to
+    /// the sponsor. Auto-settle behaves exactly as in `contribute`, with
+    /// `payer` as the keeper if settlement triggers inline.
+    pub fn contribute_for(env: Env, circle_id: u32, payer: Address, member: Address) {
+        contribute_inner(env, circle_id, payer, member, true);
+    }
+
+    /// Member only, while Active: escrow contributions for several cycles
+    /// up front (#41), so a member who is travelling or paid irregularly
+    /// does not have to act inside every cycle window.
+    ///
+    /// `cycles` counts from the earliest cycle the member has not yet
+    /// paid: the current cycle if it is still unpaid (that cycle is marked
+    /// paid immediately, exactly as `contribute` would mark it), otherwise
+    /// the next cycle. The remaining cycles are stored in
+    /// `MemberState::prepaid_cycles`; each is applied automatically when
+    /// its cycle becomes current, and settlement treats the member as paid
+    /// for those cycles — no miss, no slash. `cycles * contribution` is
+    /// transferred from the member in this call and held by the contract
+    /// until each cycle settles.
+    ///
+    /// Funding is bounded by the cycles the circle has left
+    /// (`size - current_cycle`, minus the current cycle when it is already
+    /// paid, and counting any prepaid balance the member already holds):
+    /// paying for cycles that cannot exist in this circle is `BadParams`,
+    /// as is `cycles == 0`. A circle can still end before the prepaid
+    /// cycles are consumed — defaults can shorten the rotation — in which
+    /// case the unconsumed balance is refunded to the member when the
+    /// circle completes (see `settlement`), so prepayment never strands
+    /// funds. Emits a `prepaid` event with the cycles funded and amount.
+    pub fn prepay_contribution(env: Env, circle_id: u32, member: Address, cycles: u32) {
         member.require_auth();
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_circle_active(&circle, &env);
         if env.ledger().timestamp() < circle.started_at {
             panic_with_error!(&env, Error::NotStarted);
         }
-        let state = storage::read_member(&env, circle_id, &member);
+        let mut state = storage::read_member(&env, circle_id, &member);
         validation::validate_active_member(&state, &env);
-        let key = DataKey::Paid(circle_id, circle.current_cycle, member.clone());
-        let paid = env.storage().temporary().get(&key).unwrap_or(false);
-        validation::validate_not_paid(paid, &env);
+
+        let current_paid = storage::is_paid(&env, circle_id, circle.current_cycle, &member);
+        // Cycles after the current one that still exist in this circle.
+        // `size` bounds the rotation length; defaults ending the circle
+        // early are handled by refunding the unconsumed balance.
+        let future_cycles = circle.size - circle.current_cycle - 1;
+        let new_future = if current_paid {
+            cycles
+        } else {
+            cycles.saturating_sub(1)
+        };
+        if cycles == 0
+            || cycles > future_cycles + u32::from(!current_paid)
+            || state.prepaid_cycles + new_future > future_cycles
+        {
+            panic_with_error!(&env, Error::BadParams);
+        }
+
+        let amount = circle.contribution * cycles as i128;
         token::Client::new(&env, &circle.token).transfer(
             &member,
             env.current_contract_address(),
-            &circle.contribution,
+            &amount,
         );
-        env.storage().temporary().set(&key, &true);
-        events::contrib(&env, circle_id, &member, circle.current_cycle);
 
-        // Auto-settle: if the circle requested it, check whether every active
-        // member has now paid and trigger settlement inline if so.
-        if circle.auto_settle {
-            let members = storage::read_members(&env, circle_id);
-            let mut all_active_paid = true;
-            for m in members.iter() {
-                let st = storage::read_member(&env, circle_id, &m);
-                if !st.is_active() {
-                    continue;
-                }
-                if !storage::is_paid(&env, circle_id, circle.current_cycle, &m) {
-                    all_active_paid = false;
-                    break;
-                }
-            }
-            if all_active_paid {
-                settlement::settle_cycle(env, circle_id, member);
-            }
+        // The first prepaid cycle pays the current cycle immediately when
+        // it is still unpaid; the rest wait in `prepaid_cycles` for their
+        // own cycles to become current.
+        if !current_paid {
+            let key = DataKey::Paid(circle_id, circle.current_cycle, member.clone());
+            env.storage().temporary().set(&key, &true);
         }
+        state.prepaid_cycles += new_future;
+        storage::write_member(&env, circle_id, &member, &state);
+        events::prepaid(&env, circle_id, &member, cycles, amount);
     }
 
     /// Permissionless crank: anyone may settle a due cycle. `keeper` is the
@@ -766,7 +858,23 @@ impl CircleContract {
     /// the flag).
     pub fn has_paid(env: Env, circle_id: u32, member: Address) -> bool {
         let circle = storage::read_circle(&env, circle_id);
-        storage::is_paid(&env, circle_id, circle.current_cycle, &member)
+        if storage::is_paid(&env, circle_id, circle.current_cycle, &member) {
+            return true;
+        }
+        // A prepaid cycle applied to (or still awaiting) the current cycle
+        // counts as paid (#41); non-members simply have no state to read.
+        env.storage()
+            .persistent()
+            .get::<_, MemberState>(&DataKey::Member(circle_id, member.clone()))
+            .map(|st| st.prepaid_cycles > 0)
+            .unwrap_or(false)
+    }
+
+    /// Returns how many future cycles after the current one `member` has
+    /// already funded with `prepay_contribution` (#41). Panics `NotMember`
+    /// if `member` is not in the circle.
+    pub fn get_prepaid_cycles(env: Env, circle_id: u32, member: Address) -> u32 {
+        storage::read_member(&env, circle_id, &member).prepaid_cycles
     }
 
     /// Returns whether `member` has contributed during the current cycle.
@@ -782,7 +890,8 @@ impl CircleContract {
             return false;
         }
         let circle = storage::read_circle(&env, circle_id);
-        storage::is_paid(&env, circle_id, circle.current_cycle, &member)
+        let state = storage::read_member(&env, circle_id, &member);
+        storage::is_paid_or_prepaid(&env, circle_id, circle.current_cycle, &member, &state)
     }
 
     /// Returns payout order: an explicitly configured order when present,
@@ -813,7 +922,7 @@ impl CircleContract {
         let mut unpaid = vec![&env];
         for m in members.iter() {
             let st = storage::read_member(&env, circle_id, &m);
-            if st.is_active() && !storage::is_paid(&env, circle_id, cycle, &m) {
+            if st.is_active() && !storage::is_paid_or_prepaid(&env, circle_id, cycle, &m, &st) {
                 unpaid.push_back(m);
             }
         }
@@ -855,7 +964,7 @@ impl CircleContract {
             if !st.is_active() {
                 continue;
             }
-            if !storage::is_paid(&env, circle_id, cycle, &m) {
+            if !storage::is_paid_or_prepaid(&env, circle_id, cycle, &m, &st) {
                 return false;
             }
         }
@@ -879,7 +988,7 @@ impl CircleContract {
             if !st.is_active() {
                 continue;
             }
-            if storage::is_paid(&env, circle_id, cycle, &m) {
+            if storage::is_paid_or_prepaid(&env, circle_id, cycle, &m, &st) {
                 pot += circle.contribution;
             } else {
                 let slash = core::cmp::min(st.deposit_remaining, circle.contribution);
@@ -907,6 +1016,7 @@ fn create_circle_inner(
     keeper_reward_bps: u32,
     max_misses: u32,
     min_score: Option<u32>,
+    max_defaults: Option<u32>,
     name: Bytes,
     description: Option<Bytes>,
     invite_only: bool,
@@ -1003,6 +1113,7 @@ fn create_circle_inner(
         keeper_reward_bps,
         max_misses,
         min_score,
+        max_defaults,
         name,
         description,
         invite_only,
@@ -1020,6 +1131,57 @@ fn create_circle_inner(
     id
 }
 
+/// Shared implementation of `contribute` and `contribute_for` (#40):
+/// `payer` authorises and funds the transfer, `member` is credited for the
+/// current cycle. For `contribute` the two are the same address; for
+/// `contribute_for`, `on_behalf` additionally emits the `contribfor` event
+/// naming both.
+fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, on_behalf: bool) {
+    payer.require_auth();
+    let circle = storage::read_circle(&env, circle_id);
+    validation::validate_circle_active(&circle, &env);
+    if env.ledger().timestamp() < circle.started_at {
+        panic_with_error!(&env, Error::NotStarted);
+    }
+    let state = storage::read_member(&env, circle_id, &member);
+    validation::validate_active_member(&state, &env);
+    let key = DataKey::Paid(circle_id, circle.current_cycle, member.clone());
+    let paid = storage::is_paid_or_prepaid(&env, circle_id, circle.current_cycle, &member, &state);
+    validation::validate_not_paid(paid, &env);
+    token::Client::new(&env, &circle.token).transfer(
+        &payer,
+        env.current_contract_address(),
+        &circle.contribution,
+    );
+    env.storage().temporary().set(&key, &true);
+    events::contrib(&env, circle_id, &member, circle.current_cycle);
+    if on_behalf {
+        events::contrib_for(&env, circle_id, &payer, &member, circle.current_cycle);
+    }
+
+    // Auto-settle: if the circle requested it, check whether every active
+    // member has now paid and trigger settlement inline if so. The payer
+    // is the keeper if it fires, as with a direct `contribute`. Members
+    // whose current cycle was prepaid count as paid here too.
+    if circle.auto_settle {
+        let members = storage::read_members(&env, circle_id);
+        let mut all_active_paid = true;
+        for m in members.iter() {
+            let st = storage::read_member(&env, circle_id, &m);
+            if !st.is_active() {
+                continue;
+            }
+            if !storage::is_paid_or_prepaid(&env, circle_id, circle.current_cycle, &m, &st) {
+                all_active_paid = false;
+                break;
+            }
+        }
+        if all_active_paid {
+            settlement::settle_cycle(env, circle_id, payer);
+        }
+    }
+}
+
 fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Option<BytesN<32>>) {
     member.require_auth();
     let mut circle = storage::read_circle(&env, circle_id);
@@ -1029,14 +1191,43 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
     validation::validate_not_full(&members, circle.size, &env);
 
     if circle.invite_only {
-        let valid_code = match (&circle.invite_hash, invite_code) {
+        // Two ways in (#38): the creator's per-address allow-list (`invite`)
+        // or a valid invite code whose hash the creator set. Either one
+        // authorises the join; neither does is a rejection. The error names
+        // the mechanism the creator actually configured: with a code hash
+        // set, a missing/wrong code is `Unauthorized` (the original code
+        // flow); with no code hash, only the allow-list can let someone in,
+        // so an uninvited address is `NotInvited`.
+        let invited = storage::is_invited(&env, circle_id, &member);
+        let valid_code = match (&circle.invite_hash, &invite_code) {
             (Some(expected), Some(code)) => {
                 env.crypto().sha256(&code.to_bytes()).to_bytes() == *expected
             }
             _ => false,
         };
-        if !valid_code {
-            panic_with_error!(&env, Error::Unauthorized);
+        if !invited && !valid_code {
+            if circle.invite_hash.is_some() {
+                panic_with_error!(&env, Error::Unauthorized);
+            }
+            panic_with_error!(&env, Error::NotInvited);
+        }
+        // An invitation is single-use: whichever way in was used, a later
+        // rejoin after leaving needs a fresh invite (or a fresh code).
+        if invited {
+            storage::remove_invite(&env, circle_id, &member);
+        }
+    }
+
+    // #39: optional reputation gate on recorded defaults. Read live from
+    // the reputation contract at join time (never cached), so a default
+    // recorded after the circle was created still counts. `Some(0)`
+    // refuses anyone with a prior default; `None` (the default) imposes
+    // no gate and the base layer stays open.
+    if let Some(max) = circle.max_defaults {
+        let config = storage::read_config(&env);
+        let rep = ReputationClient::new(&env, &config.reputation);
+        if rep.get_reputation(&member).defaulted > max {
+            panic_with_error!(&env, Error::TooManyDefaults);
         }
     }
 
@@ -1111,3 +1302,6 @@ mod test_issues_217_218_223_224;
 
 #[cfg(test)]
 mod test_issues_219_220_221_222;
+
+#[cfg(test)]
+mod test_issues_38_39_40_41;

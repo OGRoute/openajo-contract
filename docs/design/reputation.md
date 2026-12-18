@@ -108,11 +108,24 @@ The `reading_a_record_refreshes_its_long_ttl` test writes a record, advances the
 ledger until only one ledger of TTL remains, reads it, and then advances past the
 original expiry to prove the refreshed record is still readable.
 
-## What it deliberately does not do
+## Gating is opt-in per circle, never built into reputation itself
 
-Reputation does not gate anything. It does not stop a defaulted member from
-joining a new circle, and the `circle` contract does not consult it before
-letting someone join. That is a policy choice left to the application and to circle
-creators: the chain records the truth, and humans decide what to do with it. A
-future version could add optional on-chain gating, but the base layer stays
-descriptive rather than prescriptive.
+Reputation itself does not gate anything: this contract only records and
+reports counts. Whether those counts affect a join is a policy choice made by
+each circle's creator, and as of #39 that choice can be made on-chain.
+
+A circle may set two optional join gates, both checked by `circle` against
+this contract at join time and nowhere else:
+
+* `min_score` — the joiner's score (`get_score`, 0–100) must be at least this.
+* `max_defaults` — the joiner's recorded defaults (`get_reputation().defaulted`)
+  must not exceed this. `Some(0)` refuses any address with a prior default;
+  it reverts `TooManyDefaults`.
+
+Both default to `None`, which imposes no gate. So the reconciliation with the
+original design is: **the base layer stays open and descriptive by default** —
+a defaulted member can still join any circle that does not opt in — while a
+creator who wants a prescriptive rule can now enforce one per circle, on-chain,
+without the reputation contract knowing or caring. Reputation remains a pure
+record; `circle` is the only place that reads it to decide anything, and only
+when its creator asked it to.

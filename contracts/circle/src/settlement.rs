@@ -26,11 +26,67 @@ pub fn cycle_is_due(env: &Env, circle_id: u32, circle: &Circle) -> bool {
     let members = crate::storage::read_members(env, circle_id);
     for m in members.iter() {
         let st = crate::storage::read_member(env, circle_id, &m);
-        if st.is_active() && !crate::storage::is_paid(env, circle_id, cycle, &m) {
+        if st.is_active() && !crate::storage::is_paid_or_prepaid(env, circle_id, cycle, &m, &st) {
             return false;
         }
     }
     true
+}
+
+/// Apply one prepaid cycle to `cycle` for every active member who holds a
+/// prepaid balance and has not paid it yet (#41): decrement their
+/// `prepaid_cycles` and mark them paid for the cycle, exactly as if they
+/// had contributed inside its window. Called when settlement (or a forced
+/// skip) advances a circle into a new current cycle, so views like
+/// `has_paid`/`get_unpaid` already reflect the prepayment at the top of
+/// the new cycle. The tokens were escrowed by `prepay_contribution`;
+/// nothing moves here.
+fn apply_prepaid_for_cycle(env: &Env, circle_id: u32, members: &Vec<Address>, cycle: u32) {
+    for m in members.iter() {
+        let mut st = crate::storage::read_member(env, circle_id, &m);
+        if st.is_active()
+            && st.prepaid_cycles > 0
+            && !crate::storage::is_paid(env, circle_id, cycle, &m)
+        {
+            st.prepaid_cycles -= 1;
+            crate::storage::write_member(env, circle_id, &m, &st);
+            env.storage()
+                .temporary()
+                .set(&DataKey::Paid(circle_id, cycle, m.clone()), &true);
+        }
+    }
+}
+
+/// Refund every member's unconsumed prepaid balance
+/// (`prepaid_cycles * contribution`, #41) and zero it. Called when a
+/// circle completes — normally or via `force_skip_cycle` finishing it — so
+/// cycles a member prepaid for that the shortened rotation never reaches
+/// do not strand funds in the contract. Deposit refunds and reputation
+/// reporting stay with the callers; this only settles the prepaid escrow,
+/// for every member regardless of status (a defaulted or exited member
+/// holds no prepaid balance by construction, but refunding unconditionally
+/// keeps the invariant "completed circle ⇒ contract empty" structural
+/// rather than incidental).
+fn refund_prepaid(
+    env: &Env,
+    circle_id: u32,
+    circle: &Circle,
+    members: &Vec<Address>,
+    tok: &token::Client,
+    this: &Address,
+) {
+    for m in members.iter() {
+        let mut st = crate::storage::read_member(env, circle_id, &m);
+        if st.prepaid_cycles > 0 {
+            let amount = circle.contribution * st.prepaid_cycles as i128;
+            st.prepaid_cycles = 0;
+            crate::storage::write_member(env, circle_id, &m, &st);
+            if amount > 0 {
+                tok.transfer(this, &m, &amount);
+                crate::events::prepaid_refunded(env, circle_id, &m, amount);
+            }
+        }
+    }
 }
 
 /// Settle a due cycle, optionally rewarding `keeper` from slashed funds.
@@ -119,6 +175,16 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
             continue;
         }
         if crate::storage::is_paid(&env, circle_id, cycle, &m) {
+            pot += circle.contribution;
+            payers.push_back(m.clone());
+        } else if st.prepaid_cycles > 0 {
+            // Safety net for #41: prepaid cycles are normally applied (and
+            // their Paid flag set) when their cycle becomes current, so an
+            // unapplied balance reaching settlement should not happen. If
+            // it does, consume one here rather than slashing a member who
+            // already funded the cycle.
+            st.prepaid_cycles -= 1;
+            crate::storage::write_member(&env, circle_id, &m, &st);
             pot += circle.contribution;
             payers.push_back(m.clone());
         } else {
@@ -306,9 +372,14 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                 rep.report_completion(&this, &m, &(circle_id as u64));
             }
         }
+        // #41: refund prepaid cycles the shortened rotation never reached,
+        // so a completed circle leaves nothing escrowed.
+        refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
         crate::events::complete(&env, circle_id);
     } else {
         circle.current_cycle = cycle + 1;
+        // #41: the new current cycle starts with prepaid balances applied.
+        apply_prepaid_for_cycle(&env, circle_id, &members, cycle + 1);
     }
     // The carried-over pot was folded into this settlement's pot above and
     // distributed (to the recipient, or refunded/split in the no-recipient
@@ -368,13 +439,21 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
     let mut payers: Vec<Address> = vec![&env];
     let mut collected: i128 = 0;
     for m in members.iter() {
-        let st = crate::storage::read_member(&env, circle_id, &m);
+        let mut st = crate::storage::read_member(&env, circle_id, &m);
         if st.is_active() && crate::storage::is_paid(&env, circle_id, cycle, &m) {
             payers.push_back(m.clone());
             collected += circle.contribution;
             env.storage()
                 .temporary()
                 .remove(&DataKey::Paid(circle_id, cycle, m.clone()));
+        } else if st.is_active() && st.prepaid_cycles > 0 {
+            // #41 safety net, mirroring settlement: an unapplied prepaid
+            // balance funds the skipped cycle and joins the carried pot
+            // instead of being left to fund a later cycle twice.
+            st.prepaid_cycles -= 1;
+            crate::storage::write_member(&env, circle_id, &m, &st);
+            payers.push_back(m.clone());
+            collected += circle.contribution;
         }
     }
     let carried_pot = circle.carried_pot + collected;
@@ -442,9 +521,13 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
                 rep.report_completion(&this, &m, &(circle_id as u64));
             }
         }
+        // #41: refund prepaid cycles the finished rotation never reached.
+        refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
         crate::events::complete(&env, circle_id);
     } else {
         circle.current_cycle = cycle + 1;
+        // #41: the new current cycle starts with prepaid balances applied.
+        apply_prepaid_for_cycle(&env, circle_id, &members, cycle + 1);
     }
     crate::storage::write_circle(&env, circle_id, &circle);
 }

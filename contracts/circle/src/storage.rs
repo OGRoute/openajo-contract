@@ -37,6 +37,10 @@ pub enum DataKey {
     /// bool marker: a token address permitted when the allow-list is enabled
     /// (#260) — persistent storage.
     TokenAllowed(Address),
+    /// bool marker: the creator has invited this address to join this
+    /// invite-only circle (#38) — persistent storage. Written by `invite`,
+    /// consumed (removed) when the address joins.
+    Invited(u32, Address),
 }
 
 /// Read the global config from instance storage.
@@ -98,6 +102,44 @@ pub fn is_paid(env: &Env, id: u32, cycle: u32, member: &Address) -> bool {
         .temporary()
         .get(&DataKey::Paid(id, cycle, member.clone()))
         .unwrap_or(false)
+}
+
+/// Whether `state` counts as paid for `cycle`: they contributed (or a
+/// sponsor did via `contribute_for`), or a prepaid cycle is applied to it
+/// (#40 #41). Prepaid cycles are normally consumed eagerly — applied to the
+/// current cycle the moment it becomes current — so the `prepaid_cycles`
+/// half of this check is the safety net for any path that reaches settlement
+/// or a view with a prepaid balance not yet applied to `cycle`.
+pub fn is_paid_or_prepaid(
+    env: &Env,
+    id: u32,
+    cycle: u32,
+    member: &Address,
+    state: &MemberState,
+) -> bool {
+    is_paid(env, id, cycle, member) || state.prepaid_cycles > 0
+}
+
+/// Whether the creator has invited `member` to circle `id` (#38).
+pub fn is_invited(env: &Env, id: u32, member: &Address) -> bool {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Invited(id, member.clone()))
+        .unwrap_or(false)
+}
+
+/// Record an invitation and extend its TTL.
+pub fn write_invite(env: &Env, id: u32, member: &Address) {
+    let key = DataKey::Invited(id, member.clone());
+    env.storage().persistent().set(&key, &true);
+    extend_persistent(env, &key);
+}
+
+/// Consume an invitation (on join, or when the member record is deleted).
+pub fn remove_invite(env: &Env, id: u32, member: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::Invited(id, member.clone()));
 }
 
 /// Read the custom payout order for a circle, if one has been set.

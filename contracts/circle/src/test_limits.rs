@@ -203,6 +203,7 @@ fn create_max_misses_circle(f: &Fixture, max_misses: u32) -> u32 {
             period_secs: PERIOD,
             max_misses,
             min_score: None,
+            max_defaults: None,
             name: soroban_sdk::Bytes::new(&f.env),
             description: None,
             invite_only: false,
@@ -321,6 +322,7 @@ fn member_at_max_misses_is_exited_with_the_rest_of_their_deposit() {
             defaulted: false,
             misses: 2,
             exited: true,
+            prepaid_cycles: 0,
         }
     );
     // With c out of the rotation, a and b have both received: complete.

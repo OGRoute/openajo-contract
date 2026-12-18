@@ -52,4 +52,12 @@ pub enum Error {
     TokenNotAllowed = 22,
     /// join attempted without a valid invite code for an invite-only circle.
     Unauthorized = 23,
+    /// `join` attempted by an address the creator has not invited (via
+    /// `invite`) to an invite-only circle that has no invite code set (#38).
+    /// When an invite code hash *is* set, a missing or wrong code raises
+    /// `Unauthorized` instead, preserving the code-based flow.
+    NotInvited = 24,
+    /// `join` attempted by an address whose recorded defaults exceed the
+    /// circle's optional `max_defaults` gate (#39).
+    TooManyDefaults = 25,
 }

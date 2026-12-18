@@ -105,6 +105,7 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 | Function | Auth | Parameters | What it does |
 | --- | --- | --- | --- |
 | `join(circle_id, member)` | `member` | `circle_id: u32`: circle to join<br>`member: Address`: joining address | Escrows the deposit and adds the member. The last member to join starts the circle |
+| `invite(circle_id, creator, member)` | `creator` | `circle_id: u32`: circle<br>`creator: Address`: its creator<br>`member: Address`: invited address | Adds the member to the creator-managed allow-list of an invite-only circle (#38); consumed when they join |
 | `leave(circle_id, member)` | `member` | `circle_id: u32`: circle to leave<br>`member: Address`: leaving member, not the creator | Refunds the deposit and removes the member |
 | `remove_member(circle_id, creator, member)` | `creator` | `circle_id: u32`: the circle<br>`creator: Address`: its creator<br>`member: Address`: member to remove, not the creator | Refunds the deposit and removes the member |
 | `cancel(circle_id, creator)` | `creator` | `circle_id: u32`: circle to cancel<br>`creator: Address`: its creator | Refunds every deposit and closes the circle |
@@ -114,6 +115,8 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 | Function | Auth | Parameters | What it does |
 | --- | --- | --- | --- |
 | `contribute(circle_id, member)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: paying member | Pays the member's contribution for the current cycle |
+| `contribute_for(circle_id, payer, member)` | `payer` | `circle_id: u32`: the circle<br>`payer: Address`: sponsor who funds it<br>`member: Address`: member credited as paid | Pays a member's contribution on their behalf (#40); the member need not sign |
+| `prepay_contribution(circle_id, member, cycles)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: prepaying member<br>`cycles: u32`: cycles to fund from the earliest unpaid one | Escrows several cycles up front (#41); applied automatically per cycle, refunded if the circle ends early |
 | `settle_cycle(circle_id, keeper)` | none | `circle_id: u32`: circle to settle<br>`keeper: Address`: receives the keeper reward, if any | Slashes missed contributions, pays the pot, then starts the next cycle or completes the circle. Callable once everyone has paid, or after the deadline plus `grace_secs` |
 | `set_payout_order(circle_id, creator, order)` | `creator` and every member who has not defaulted | `circle_id: u32`: the circle<br>`creator: Address`: its creator<br>`order: Vec<Address>`: every member exactly once | Replaces the payout order. Only before the first cycle settles |
 
@@ -133,6 +136,8 @@ Anyone can call these. `circle_id` is a `u32` and `member` an `Address`.
 | `get_members(circle_id) -> Vec<Address>` | Members in default payout order |
 | `get_member(circle_id, member) -> MemberState` | Remaining deposit, and whether the member has received the pot or defaulted |
 | `is_member(circle_id, member) -> bool` | Whether the address is in the circle |
+| `is_invited(circle_id, member) -> bool` | Whether the address holds an unused creator invitation (#38) |
+| `get_prepaid_cycles(circle_id, member) -> u32` | Future cycles the member has prepaid (#41) |
 | `has_paid(circle_id, member) -> bool` | Whether the member has paid for the current cycle |
 | `get_unpaid(circle_id) -> Vec<Address>` | Active members who have not paid for the current cycle |
 | `payout_position(circle_id, member) -> u32` | The member's 0-based place in the default order, not counting defaulted members |
@@ -157,6 +162,7 @@ Keys are the variants of `DataKey` in [`src/storage.rs`](src/storage.rs).
 | `OpenCircles(address)` | persistent | `u32` | How many `Open` circles a creator has |
 | `PayoutOrder(id)` | persistent | `Vec<Address>` | Custom payout order, only if one was set |
 | `Paid(id, cycle, address)` | temporary | `bool` | The member paid for that cycle; removed when it settles |
+| `Invited(id, address)` | persistent | `bool` | The creator invited this address to the invite-only circle (#38); removed when they join |
 
 Writing a persistent entry extends its lifetime to about 30 days once less than
 about 15 days remain. `Paid` flags are not extended.
@@ -175,6 +181,10 @@ changing one is a breaking change.
 | `start` | `id` | The last member joins and the circle becomes `Active` |
 | `cancel` | `id` | The creator cancels the circle |
 | `contrib` | `(id, member, cycle)` | A member pays for a cycle |
+| `invite` | `(id, creator, member)` | The creator invites an address to an invite-only circle (#38) |
+| `contrib_for` | `(id, payer, member, cycle)` | A sponsor paid a member's contribution via `contribute_for` (#40) |
+| `prepaid` | `(id, member, cycles, amount)` | A member prepaid contributions for several cycles (#41) |
+| `prepaid_refunded` | `(id, member, amount)` | Unused prepaid cycles refunded on early completion (#41) |
 | `slash` | `(id, member, amount)` | A missed contribution is taken from a deposit |
 | `default` | `(id, member)` | A deposit could not cover a miss |
 | `keeperrew` | `(id, keeper, amount)` | A keeper reward is paid |

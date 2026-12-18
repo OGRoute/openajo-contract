@@ -1154,6 +1154,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "max_defaults"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "max_misses"
                     },
                     "val": {
@@ -1313,6 +1319,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -1384,6 +1398,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -1448,6 +1470,14 @@
                   {
                     "key": {
                       "symbol": "misses"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "prepaid_cycles"
                     },
                     "val": {
                       "u32": 0

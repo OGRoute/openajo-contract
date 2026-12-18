@@ -57,6 +57,52 @@ pub fn contrib(env: &Env, id: u32, member: &Address, cycle: u32) {
     );
 }
 
+/// Emitted when the creator invites an address to an invite-only circle
+/// (#38), with the circle, the creator who issued the invite and the
+/// invited address. Additive: consumers that do not know this topic ignore
+/// it, and the `join` event stays the one that records membership.
+pub fn invite(env: &Env, id: u32, creator: &Address, member: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("invite")),
+        (id, creator.clone(), member.clone()),
+    );
+}
+
+/// Emitted when a sponsor pays a member's contribution via
+/// `contribute_for` (#40), with both addresses and the cycle. Additive:
+/// the plain `contrib` event is still emitted for the credited member, so
+/// existing indexer consumers keep working unchanged; this event is the
+/// one that names the payer.
+pub fn contrib_for(env: &Env, id: u32, payer: &Address, member: &Address, cycle: u32) {
+    env.events().publish(
+        (symbol_short!("circle"), Symbol::new(env, "contrib_for")),
+        (id, payer.clone(), member.clone(), cycle),
+    );
+}
+
+/// Emitted when a member prepays contributions for several cycles via
+/// `prepay_contribution` (#41), with the number of cycles funded and the
+/// total amount escrowed for them.
+pub fn prepaid(env: &Env, id: u32, member: &Address, cycles: u32, amount: i128) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("prepaid")),
+        (id, member.clone(), cycles, amount),
+    );
+}
+
+/// Emitted when unused prepaid cycles are refunded because a circle
+/// completed before they were consumed (#41), with the amount returned to
+/// the member.
+pub fn prepaid_refunded(env: &Env, id: u32, member: &Address, amount: i128) {
+    env.events().publish(
+        (
+            symbol_short!("circle"),
+            Symbol::new(env, "prepaid_refunded"),
+        ),
+        (id, member.clone(), amount),
+    );
+}
+
 pub fn slash(env: &Env, id: u32, member: &Address, amount: i128) {
     env.events().publish(
         (symbol_short!("circle"), symbol_short!("slash")),

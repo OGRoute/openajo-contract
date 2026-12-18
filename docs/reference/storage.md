@@ -12,8 +12,9 @@ enum DataKey {
     Count,                      // instance   — u32, total circles ever created
     Circle(u32),                // persistent — one Circle record
     Members(u32),               // persistent — Vec<Address> in join order
-    Member(u32, Address),       // persistent — MemberState
+    Member(u32, Address),       // persistent — MemberState (incl. prepaid_cycles, #41)
     Paid(u32, u32, Address),    // temporary  — bool, contributed for (circle, cycle, member)
+    Invited(u32, Address),      // persistent — bool, creator invited this address (#38)
 }
 ```
 
