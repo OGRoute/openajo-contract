@@ -34,6 +34,7 @@ fn full_lifecycle_3_members_3_cycles() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         let recipient = &f.members[cycle as usize]; // join order
         assert!(f.client.get_member(&id, recipient).received);
     }
@@ -65,6 +66,7 @@ fn completion_records_ended_at() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         assert_eq!(f.client.get_circle(&id).ended_at, 0);
     }
 
@@ -75,6 +77,7 @@ fn completion_records_ended_at() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, CircleStatus::Completed);
@@ -98,6 +101,7 @@ fn deadline_settlement_slashes_and_covers() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let st = f.client.get_member(&id, c);
     assert_eq!(st.deposit_remaining, DEPOSIT - CONTRIB); // 50 left
@@ -117,12 +121,14 @@ fn insufficient_deposit_marks_default_and_skips_rotation() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]); // a receives
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     // Cycle 1: c misses again; only 50 left < 100 -> default.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]); // b receives 100+100+50 = 250
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let st = f.client.get_member(&id, c);
     assert!(st.defaulted);
@@ -158,6 +164,7 @@ fn slashed_total_accumulates_across_cycles() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).slashed_total, 0);
 
     // Cycle 1: c misses and is slashed 100 of 150; b receives 300.
@@ -165,6 +172,7 @@ fn slashed_total_accumulates_across_cycles() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).slashed_total, CONTRIB);
 
     // Cycle 2: c misses again; the last 50 is slashed and c defaults. a and
@@ -173,6 +181,7 @@ fn slashed_total_accumulates_across_cycles() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, CircleStatus::Completed);
@@ -198,6 +207,7 @@ fn recipient_defaults_after_receiving_loses_deposit() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, a).received);
 
     // Cycles 1 and 2: a stops paying after collecting.
@@ -206,6 +216,7 @@ fn recipient_defaults_after_receiving_loses_deposit() {
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(!f.client.get_member(&id, a).defaulted);
 
     // Cycle 2: a slashed 50 < 100 -> defaulted; c receives.
@@ -213,6 +224,7 @@ fn recipient_defaults_after_receiving_loses_deposit() {
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let st_a = f.client.get_member(&id, a);
     assert!(st_a.defaulted);
@@ -235,6 +247,7 @@ fn recipient_misses_their_own_cycle_contribution() {
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     // a is slashed 100 from their deposit (150 → 50) and still receives the pot.
     // Pot = 100 (b) + 100 (c) + 100 (slashed from a's deposit) = 300.
@@ -398,6 +411,7 @@ fn contribute_after_default_panics() {
         f.client.contribute(&id, b);
         advance_past_deadline(&f, id);
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     f.client.contribute(&id, c);
 }
@@ -445,10 +459,12 @@ fn settle_twice_in_one_cycle_panics_not_due() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
     // A second immediate settle has nobody paid and the new deadline is in the
     // future, so it must be NotDue.
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 }
 
 #[test]
@@ -459,6 +475,7 @@ fn settle_before_due_panics() {
     f.client.contribute(&id, &f.members[0]);
     // One member paid, deadline not reached.
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 }
 
 #[test]
@@ -745,6 +762,7 @@ fn complete_circle(f: &Fixture, id: u32) {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(f, id);
     }
 }
 
@@ -842,6 +860,7 @@ fn contribution_in_one_cycle_does_not_count_for_the_next() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
     let a_balance = f.token.balance(a);
 
@@ -851,6 +870,7 @@ fn contribution_in_one_cycle_does_not_count_for_the_next() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     assert_eq!(
         f.client.get_member(&id, c).deposit_remaining,
@@ -1113,6 +1133,7 @@ fn settle_cycle_requires_no_auth() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     // Permissionless crank: nobody's authorisation is consumed.
     assert_eq!(f.env.auths(), std::vec![]);
     assert!(f.client.get_member(&id, &f.members[0]).received);
@@ -1145,6 +1166,7 @@ fn settlement_at_exact_deadline_is_not_due() {
     // One second later it settles: c is slashed and a receives the pot.
     f.env.ledger().with_mut(|l| l.timestamp = deadline + 1);
     assert_eq!(f.client.try_settle_cycle(&id, &f.members[0]), Ok(Ok(())));
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
     assert_eq!(
         f.client.get_member(&id, c).deposit_remaining,
@@ -1197,6 +1219,7 @@ fn grace_period_delays_slashing_through_its_boundary() {
         .ledger()
         .with_mut(|l| l.timestamp = deadline + grace_secs + 1);
     assert_eq!(f.client.try_settle_cycle(&id, &f.members[0]), Ok(Ok(())));
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(
         f.client.get_member(&id, c).deposit_remaining,
         DEPOSIT - CONTRIB
@@ -1233,6 +1256,7 @@ fn member_can_contribute_during_grace_without_being_slashed() {
         .with_mut(|l| l.timestamp = deadline + grace_secs);
     f.client.contribute(&id, c);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     assert_eq!(f.client.get_circle(&id).slashed_total, 0);
     assert_eq!(f.client.get_member(&id, c).deposit_remaining, DEPOSIT);
@@ -1270,6 +1294,7 @@ fn min_size_two_member_lifecycle() {
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, a).received);
     assert!(!f.client.get_member(&id, b).received);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
@@ -1281,6 +1306,7 @@ fn min_size_two_member_lifecycle() {
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, CircleStatus::Completed);
@@ -1329,6 +1355,7 @@ fn zero_deposit_lifecycle_miss_defaults_immediately() {
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let st_b = f.client.get_member(&id, b);
     assert!(st_b.defaulted);
@@ -1353,6 +1380,7 @@ fn zero_deposit_lifecycle_miss_defaults_immediately() {
     f.client.contribute(&id, a);
     f.client.contribute(&id, c);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, CircleStatus::Completed);
@@ -1441,6 +1469,7 @@ fn cycle_deadline_advances_by_period_after_each_settlement() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
     assert_eq!(f.client.cycle_deadline(&id), start + 2 * PERIOD);
 
@@ -1453,6 +1482,7 @@ fn cycle_deadline_advances_by_period_after_each_settlement() {
         .ledger()
         .with_mut(|l| l.timestamp = start + 2 * PERIOD + 500);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(
         f.client.get_member(&id, b).deposit_remaining,
         DEPOSIT - CONTRIB
@@ -1466,6 +1496,7 @@ fn cycle_deadline_advances_by_period_after_each_settlement() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, CircleStatus::Completed);
     assert_eq!(circle.current_cycle, 2);
@@ -1574,6 +1605,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
     }
     f.client.contribute(&id2, b);
     f.client.settle_cycle(&id1, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id1);
     // a receives the 300 pot in token 1.
     assert_eq!(t1.balance(a), 1_000 - DEPOSIT - CONTRIB + 3 * CONTRIB);
     assert_eq!(t1.balance(b), 1_000 - DEPOSIT - CONTRIB);
@@ -1597,6 +1629,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
     // receives the 80 pot in token 2.
     f.env.ledger().with_mut(|l| l.timestamp = start + P2 + 1);
     f.client.settle_cycle(&id2, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id2);
     let c2 = f.client.get_circle(&id2);
     assert_eq!(c2.current_cycle, 1);
     assert_eq!(c2.slashed_total, C2);
@@ -1625,6 +1658,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
         f.client.contribute(&id1, m);
     }
     f.client.settle_cycle(&id1, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id1);
     assert_eq!(t1.balance(a), 1_000 - DEPOSIT - 2 * CONTRIB + 3 * CONTRIB);
     assert_eq!(t1.balance(b), 1_000 - DEPOSIT - 2 * CONTRIB + 3 * CONTRIB);
     assert_eq!(t1.balance(c), 1_000 - DEPOSIT - 2 * CONTRIB);
@@ -1635,6 +1669,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
     f.client.contribute(&id2, b);
     f.client.contribute(&id2, c);
     f.client.settle_cycle(&id2, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id2);
     assert_eq!(f.client.get_circle(&id2).status, CircleStatus::Completed);
     // b: -60 -40 +80 -40 +60 = 0. c: -60 (miss, 40 slashed) -40 +80 +20 = 0.
     assert_eq!(t2.balance(b), 500);
@@ -1656,6 +1691,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
         f.client.contribute(&id1, m);
     }
     f.client.settle_cycle(&id1, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id1);
     assert_eq!(f.client.get_circle(&id1).status, CircleStatus::Completed);
     for m in m1 {
         assert_eq!(t1.balance(m), 1_000);
@@ -1707,6 +1743,7 @@ fn partial_slash_then_default_on_second_miss_with_fractional_deposit() {
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let st = f.client.get_member(&id, &d);
     assert_eq!(st.deposit_remaining, D - C); // 100
@@ -1726,6 +1763,7 @@ fn partial_slash_then_default_on_second_miss_with_fractional_deposit() {
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let st = f.client.get_member(&id, &d);
     assert_eq!(st.deposit_remaining, 0);
@@ -1750,6 +1788,7 @@ fn partial_slash_then_default_on_second_miss_with_fractional_deposit() {
     f.client.contribute(&id, b);
     f.client.contribute(&id, c);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, CircleStatus::Completed);
@@ -1837,6 +1876,7 @@ fn leave_preserves_join_order_of_remaining_members() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         let paid_so_far = (cycle as i128 + 1) * CONTRIB;
         for (i, m) in order.iter().enumerate() {
             assert_eq!(f.client.get_member(&id, m).received, i <= cycle);
@@ -1913,6 +1953,7 @@ fn rejoin_after_leaving_starts_fresh_at_the_end() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         assert!(f.client.get_member(&id, recipient).received);
         if cycle + 1 < order.len() {
             assert!(!f.client.get_member(&id, &order[cycle + 1]).received);
@@ -2369,6 +2410,7 @@ fn contribute_with_insufficient_balance_reverts_atomically() {
     StellarAssetClient::new(&f.env, &f.token.address).mint(c, &1);
     f.client.contribute(&id, c);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, a).received);
 }
 
@@ -2570,6 +2612,7 @@ fn views_match_state_at_every_lifecycle_stage() {
     // Settle cycle 0 at the deadline: c missed and is slashed; a receives.
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_circle_view(&f, id, a, CircleStatus::Active, started, 1, CONTRIB, 0);
     assert_eq!(f.client.get_members(&id), all);
     assert_eq!(
@@ -2594,6 +2637,7 @@ fn views_match_state_at_every_lifecycle_stage() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_circle_view(&f, id, a, CircleStatus::Active, started, 2, CONTRIB, 0);
     assert_eq!(f.client.get_members(&id), all);
     assert_eq!(
@@ -2621,6 +2665,7 @@ fn views_match_state_at_every_lifecycle_stage() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_circle_view(
         &f,
         id,
@@ -2664,6 +2709,7 @@ fn a_third_party_can_settle_a_due_cycle() {
     let crank = |f: &Fixture| {
         f.env.set_auths(&[]);
         f.client.settle_cycle(&id, &stranger);
+        crate::test_utils::assert_balance_invariant(f, id);
         assert_eq!(f.env.auths(), std::vec![]);
         f.env.mock_all_auths();
     };
@@ -2886,6 +2932,7 @@ fn settle_cycle_extends_persistent_ttl() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     for m in f.members.iter() {
         let key = crate::types::DataKey::Member(id, m.clone());
         let ttl = f.env.as_contract(&f.client.address, || {
@@ -2913,6 +2960,7 @@ fn paid_flags_removed_after_settlement() {
     }
     // Cycle 0: all paid, settle.
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     // After settlement the Paid flags for cycle 0 must be absent from
     // temporary storage.  `as_contract` runs the closure in the circle
@@ -2943,6 +2991,7 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     use crate::types::DataKey;
     // Flags for the two payers must be gone.
@@ -3011,6 +3060,7 @@ fn settle_cycle_emits_settle_event_all_paid() {
         f.env.events().all().filter_by_contract(&f.client.address),
         expected
     );
+    crate::test_utils::assert_balance_invariant(&f, id);
 }
 
 #[test]
@@ -3069,6 +3119,7 @@ fn settle_cycle_emits_settle_event_with_slash() {
         f.env.events().all().filter_by_contract(&f.client.address),
         expected
     );
+    crate::test_utils::assert_balance_invariant(&f, id);
 }
 
 #[test]
@@ -3102,6 +3153,7 @@ fn settle_cycle_emits_settle_event_no_recipient() {
     // Cycle 0: nobody pays.
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(!f.client.get_member(&id, a).defaulted);
     assert!(!f.client.get_member(&id, b).defaulted);
 
@@ -3111,6 +3163,7 @@ fn settle_cycle_emits_settle_event_no_recipient() {
     // Capture events immediately — env.events().all() only holds the last invocation,
     // so any subsequent read call (get_member, get_circle) would clear the buffer.
     let cycle1_events = f.env.events().all().filter_by_contract(&f.client.address);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, a).defaulted);
     assert!(f.client.get_member(&id, b).defaulted);
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
@@ -3279,6 +3332,7 @@ fn has_paid_false_for_next_cycle_after_settlement() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     // Cycle advanced to 1; nobody has paid cycle 1 yet.
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
     assert!(!f.client.has_paid(&id, a));
@@ -3300,6 +3354,7 @@ fn has_paid_correct_across_multiple_cycles() {
     assert!(!f.client.has_paid(&id, c));
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     // Cycle 1: has_paid resets; c can contribute again (deposit 50 left).
     assert!(!f.client.has_paid(&id, a));
@@ -3322,6 +3377,7 @@ fn swap_positions_rejects_member_who_already_received() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, a).received);
 
     // Trying to swap a (received) with b should fail.
@@ -3347,12 +3403,14 @@ fn swap_positions_rejects_defaulted_member() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     // Cycle 1: c misses again, 50 slashed, defaulted.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, c).defaulted);
 
     let r = f.client.try_swap_positions(&id, a, c);
@@ -3375,6 +3433,7 @@ fn set_fee_stores_config() {
     // Pot = 3 * 100 = 300; fee = 300 * 500/10000 = 15.
     let before = f.token.balance(&fee_recv);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     let after = f.token.balance(&fee_recv);
     assert_eq!(after - before, 15);
     // Recipient (a) gets pot minus fee = 285.
@@ -3402,6 +3461,7 @@ fn zero_fee_means_no_deduction() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     for m in f.members.iter() {
         assert_eq!(f.token.balance(m), 1_000);
@@ -3541,6 +3601,7 @@ fn contribute_blocked_before_start_at() {
     assert!(!f.client.has_paid(&id, c));
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 }
 
 #[test]
@@ -3596,6 +3657,7 @@ fn keeper_receives_reward_from_slashes_not_from_contributions() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &keeper);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.token.balance(&keeper), 0);
 
     // Cycle 1: c misses. slash = min(150, 100) = 100. keeper_reward = 100 * 500 / 10_000 = 5.
@@ -3603,6 +3665,7 @@ fn keeper_receives_reward_from_slashes_not_from_contributions() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &keeper);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.token.balance(&keeper), 5);
 
     // Supply is conserved: keeper holds 5, everything else nets out.
@@ -3640,6 +3703,7 @@ fn keeper_reward_is_zero_when_no_slashes_occur() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &keeper);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
 
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
@@ -3736,6 +3800,7 @@ fn randomize_order_still_ensures_every_member_receives_once() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
 
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
@@ -3779,6 +3844,7 @@ fn set_payout_order_changes_recipient_sequence() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, c).received);
     assert!(!f.client.get_member(&id, a).received);
     assert!(!f.client.get_member(&id, b).received);
@@ -3788,6 +3854,7 @@ fn set_payout_order_changes_recipient_sequence() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, b).received);
 
     // Cycle 2: a receives; circle completes.
@@ -3795,6 +3862,7 @@ fn set_payout_order_changes_recipient_sequence() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
     for m in f.members.iter() {
@@ -3855,6 +3923,7 @@ fn set_payout_order_after_first_cycle_panics() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
 
     // Now try to set the order — should panic (BadStatus).

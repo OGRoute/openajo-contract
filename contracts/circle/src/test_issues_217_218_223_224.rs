@@ -349,6 +349,7 @@ fn admin_force_skip_rolls_pot_into_next_cycle() {
     f.client.force_skip_cycle(&id);
     // Capture immediately — views below replace the event buffer.
     let events = f.env.events().all().filter_by_contract(&f.client.address);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, CircleStatus::Active);
@@ -388,6 +389,7 @@ fn admin_force_skip_rolls_pot_into_next_cycle() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, b);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).carried_pot, 0);
     assert_eq!(f.client.get_circle(&id).current_cycle, 2);
     assert!(f.client.get_member(&id, b).received);
@@ -406,6 +408,7 @@ fn force_skip_before_any_contribution_carries_zero() {
     let f = setup();
     let id = create_full_circle(&f);
     f.client.force_skip_cycle(&id);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.current_cycle, 1);
@@ -417,6 +420,7 @@ fn force_skip_before_any_contribution_carries_zero() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(
         f.token.balance(&f.members[1]),
         1_000 - DEPOSIT - CONTRIB + 3 * CONTRIB
@@ -451,6 +455,7 @@ fn force_skip_completed_circle_reverts() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
     assert_eq!(
@@ -528,9 +533,11 @@ fn force_skip_of_last_recipient_completes_and_refunds_carried_pot() {
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     f.client.settle_cycle(&id, a);
+    crate::test_utils::assert_balance_invariant(&f, id);
     // Cycle 1: b (the last recipient) is the defaulted one; b already paid.
     f.client.contribute(&id, b);
     f.client.force_skip_cycle(&id);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     // Skipping the final turn completes the circle: b's escrowed cycle-1
     // contribution is refunded and both deposits are returned.
