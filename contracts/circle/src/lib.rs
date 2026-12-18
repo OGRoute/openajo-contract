@@ -87,6 +87,25 @@ use types::{Circle, CircleParams, CircleStatus, GlobalConfig, MemberState};
 /// Maximum number of circles returned by `get_circles` per call.
 pub const MAX_PAGE_SIZE: u32 = 50;
 
+/// Canonical Stellar strkey of the all-zero contract address (`CAAA…BSC4`
+/// with a zero 32-byte payload), used by [`is_zero_address`] (#234).
+const ZERO_CONTRACT_STRKEY: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+/// Canonical Stellar strkey of the all-zero account address (`GAAA…WHF`
+/// with a zero 32-byte payload), used by [`is_zero_address`] (#234).
+const ZERO_ACCOUNT_STRKEY: &str = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+/// Whether `address` is the zero address — an all-zero payload, in either
+/// its contract (`C…`) or account (`G…`) form (#234).
+///
+/// The SDK exposes no payload accessor for `Address` in a Wasm build, so
+/// this compares against the two canonical zero strkeys instead. That is
+/// sound: a strkey encodes its payload plus a checksum, so exactly one
+/// strkey per address type maps to the all-zero payload.
+fn is_zero_address(env: &Env, address: &Address) -> bool {
+    *address == Address::from_str(env, ZERO_CONTRACT_STRKEY)
+        || *address == Address::from_str(env, ZERO_ACCOUNT_STRKEY)
+}
+
 /// Shortest cycle a circle may run, in seconds (one hour).
 ///
 /// `create_circle` reverts with `BadParams` when `period_secs` is below this.
@@ -137,9 +156,17 @@ pub struct CircleContract;
 #[allow(clippy::too_many_arguments)]
 impl CircleContract {
     /// Callable once by anyone; stores admin and the reputation contract.
+    /// Panics `BadParams` when `reputation` is the zero address (#234):
+    /// settlement reports outcomes to the reputation contract, so a zero
+    /// address there would only fail mid-settlement, after deposits had
+    /// already been slashed. Rejecting it here keeps that misconfiguration
+    /// from ever being stored.
     pub fn initialize(env: Env, admin: Address, reputation: Address) {
         if env.storage().instance().has(&DataKey::Config) {
             panic_with_error!(&env, Error::AlreadyInitialized);
+        }
+        if is_zero_address(&env, &reputation) {
+            panic_with_error!(&env, Error::BadParams);
         }
         env.storage().instance().set(
             &DataKey::Config,
@@ -698,6 +725,24 @@ impl CircleContract {
         storage::read_member(&env, circle_id, &member)
     }
 
+    /// Returns `member`'s remaining escrowed deposit in `circle_id` — the
+    /// deposit still held against them, after any slashes for missed
+    /// contributions (#235). This is exactly `MemberState::deposit_remaining`
+    /// for the member, as a lightweight scalar for members and frontends.
+    ///
+    /// Read-only: it reads persistent storage directly and never extends
+    /// the entry's TTL. Returns `0` for an unknown circle or a member who
+    /// is not (or is no longer) in the circle — including members whose
+    /// deposit was fully slashed or refunded, whose `deposit_remaining`
+    /// is also `0`.
+    pub fn get_deposit_remaining(env: Env, circle_id: u32, member: Address) -> i128 {
+        env.storage()
+            .persistent()
+            .get::<_, MemberState>(&DataKey::Member(circle_id, member))
+            .map(|state| state.deposit_remaining)
+            .unwrap_or(0)
+    }
+
     pub fn cycle_deadline(env: Env, circle_id: u32) -> u64 {
         let circle = storage::read_circle(&env, circle_id);
         circle.started_at + (circle.current_cycle as u64 + 1) * circle.period_secs
@@ -718,16 +763,37 @@ impl CircleContract {
     /// Returns up to `limit` circles starting from `start` (inclusive).
     /// `limit` is capped at [`MAX_PAGE_SIZE`]. Ids past `total_circles` are
     /// silently absent from the result.
+    ///
+    /// Pagination behaviour (#236), pinned down so callers can rely on it:
+    ///
+    /// - Circle ids are dense: circle `id` is stored for every
+    ///   `0 <= id < total_circles`, and ids are never reused. Cancelling a
+    ///   circle does **not** delete its entry — it stays in the page with
+    ///   status `Cancelled` — so ids never become sparse and a page is
+    ///   never short merely because a circle in the middle was cancelled.
+    /// - A page therefore contains exactly `min(limit, MAX_PAGE_SIZE)`
+    ///   circles, except when it runs into the end of the id range (or
+    ///   `limit` is `0`), so a short page *does* mean the range from
+    ///   `start` is exhausted. Callers that want that signal explicitly
+    ///   (rather than inferring it from the page length) should use
+    ///   [`get_circles_paged`](Self::get_circles_paged), which also returns
+    ///   `has_more`.
     pub fn get_circles(env: Env, start: u32, limit: u32) -> Vec<(u32, Circle)> {
-        let total: u32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
-        let effective_limit = limit.min(MAX_PAGE_SIZE);
-        let end = total.min(start.saturating_add(effective_limit));
-        let mut result: Vec<(u32, Circle)> = Vec::new(&env);
-        for id in start..end {
-            let circle = storage::read_circle(&env, id);
-            result.push_back((id, circle));
-        }
-        result
+        circles_page(&env, start, limit).0
+    }
+
+    /// Like [`get_circles`](Self::get_circles), but also returns `has_more`:
+    /// `true` when more circle ids exist beyond the returned page
+    /// (`start + returned` is still below `total_circles`, taking the
+    /// [`MAX_PAGE_SIZE`] cap on `limit` into account), `false` once the
+    /// page has reached the last circle. With `limit = 0` the page is
+    /// empty and `has_more` is `true` exactly when `start < total_circles`.
+    /// See `get_circles` for the pinned pagination behaviour (#236):
+    /// cancelled circles are included in pages (status `Cancelled`), so
+    /// paging by `start = last_returned_id + 1` walks every circle exactly
+    /// once while `has_more` is `true`.
+    pub fn get_circles_paged(env: Env, start: u32, limit: u32) -> (Vec<(u32, Circle)>, bool) {
+        circles_page(&env, start, limit)
     }
 
     /// Returns the 0-based cycle in which `member` is due to receive the payout.
@@ -888,6 +954,22 @@ impl CircleContract {
         }
         pot
     }
+}
+
+/// One page of circles plus its `has_more` flag (#236), shared by
+/// `get_circles` and `get_circles_paged`. `has_more` is `true` exactly when
+/// `end < total_circles`, i.e. when circle ids remain beyond `start` past
+/// the (capped) page: `false` when `start` is at or past the last circle.
+fn circles_page(env: &Env, start: u32, limit: u32) -> (Vec<(u32, Circle)>, bool) {
+    let total: u32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+    let effective_limit = limit.min(MAX_PAGE_SIZE);
+    let end = total.min(start.saturating_add(effective_limit));
+    let mut result: Vec<(u32, Circle)> = Vec::new(env);
+    for id in start..end {
+        let circle = storage::read_circle(env, id);
+        result.push_back((id, circle));
+    }
+    (result, end < total)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1078,6 +1160,10 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
             storage::write_members(&env, circle_id, &members);
         }
         events::start(&env, circle_id);
+        // #233: dedicated activation event carrying the effective start
+        // time and member count at activation, so an indexer can record
+        // the Open -> Active transition without polling.
+        events::activated(&env, circle_id, circle.started_at, members.len());
         let open_key = DataKey::OpenCircles(circle.creator.clone());
         let open_count: u32 = env.storage().persistent().get(&open_key).unwrap_or(0);
         if open_count > 0 {
@@ -1111,3 +1197,6 @@ mod test_issues_217_218_223_224;
 
 #[cfg(test)]
 mod test_issues_219_220_221_222;
+
+#[cfg(test)]
+mod test_issues_233_234_235_236;

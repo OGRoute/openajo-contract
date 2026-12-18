@@ -50,6 +50,22 @@ pub fn start(env: &Env, id: u32) {
         .publish((symbol_short!("circle"), symbol_short!("start")), id);
 }
 
+/// Emitted when a circle transitions `Open` -> `Active` (#233): the last
+/// member joined and `size` was reached. Carries the effective `started_at`
+/// (`max(ledger timestamp, start_at)`) and the `member_count` at activation
+/// (always equal to the circle's `size`) so an indexer can record when the
+/// circle went live without polling the circle afterwards. Emitted alongside
+/// the legacy bare-id `start` event, which is kept for existing consumers.
+pub fn activated(env: &Env, id: u32, started_at: u64, member_count: u32) {
+    env.events().publish(
+        (
+            symbol_short!("circle"),
+            Symbol::new(env, "circle_activated"),
+        ),
+        (id, started_at, member_count),
+    );
+}
+
 pub fn contrib(env: &Env, id: u32, member: &Address, cycle: u32) {
     env.events().publish(
         (symbol_short!("circle"), symbol_short!("contrib")),

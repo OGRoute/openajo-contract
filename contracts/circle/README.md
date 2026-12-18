@@ -42,7 +42,7 @@ Sets up the instance. Works once. Auth: none.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `admin` | `Address` | May change the open-circle cap and the protocol fee; also the initial fee recipient |
-| `reputation` | `Address` | The `reputation` contract that outcomes are reported to |
+| `reputation` | `Address` | The `reputation` contract that outcomes are reported to; the zero address reverts `BadParams` (#234), since settlement reports to it |
 
 #### `set_open_circle_cap(cap)`
 
@@ -128,7 +128,9 @@ Anyone can call these. `circle_id` is a `u32` and `member` an `Address`.
 | Function | Returns |
 | --- | --- |
 | `get_circle(circle_id) -> Circle` | The circle's settings and state |
-| `get_circles(start, limit) -> Vec<(u32, Circle)>` | Circles with ids from `start: u32`, at most `limit: u32` and never more than `MAX_PAGE_SIZE` (`50`) |
+| `get_circles(start, limit) -> Vec<(u32, Circle)>` | Circles with ids from `start: u32`, at most `limit: u32` and never more than `MAX_PAGE_SIZE` (`50`). Ids are dense and cancelled circles stay in the page (status `Cancelled`), so a short page means the id range is exhausted (#236) |
+| `get_circles_paged(start, limit) -> (Vec<(u32, Circle)>, bool)` | As `get_circles`, plus `has_more`: whether more circle ids exist beyond the returned page (#236) |
+| `get_deposit_remaining(circle_id, member) -> i128` | The member's remaining escrowed deposit (`MemberState::deposit_remaining`); `0` for an unknown circle or member. Read-only, does not extend TTL (#235) |
 | `total_circles() -> u32` | Number of circles ever created; ids run from `0` |
 | `get_members(circle_id) -> Vec<Address>` | Members in default payout order |
 | `get_member(circle_id, member) -> MemberState` | Remaining deposit, and whether the member has received the pot or defaulted |
@@ -173,6 +175,7 @@ changing one is a breaking change.
 | `join` | `(id, member)` | A member joins |
 | `remove` | `(id, member)` | The creator removes a member |
 | `start` | `id` | The last member joins and the circle becomes `Active` |
+| `circle_activated` | `(id, started_at, member_count)` | The circle transitions `Open` → `Active` (#233); `started_at` is the effective start time and `member_count` equals the circle's `size` |
 | `cancel` | `id` | The creator cancels the circle |
 | `contrib` | `(id, member, cycle)` | A member pays for a cycle |
 | `slash` | `(id, member, amount)` | A missed contribution is taken from a deposit |
