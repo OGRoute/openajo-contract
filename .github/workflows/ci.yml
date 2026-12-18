@@ -99,6 +99,44 @@ jobs:
           check reputation "$REPUTATION_WASM_BUDGET"
           exit "$status"
 
+  fuzz:
+    name: Fuzz circle_sequence (60s)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: nightly
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-fuzz
+            fuzz/target
+          key: ${{ runner.os }}-cargo-fuzz-${{ hashFiles('fuzz/Cargo.lock') }}
+
+      - name: Install cargo-fuzz
+        run: |
+          command -v cargo-fuzz >/dev/null || cargo install cargo-fuzz --locked
+          cargo fuzz --version
+
+      # #237: 60-second budget against the committed corpus seeds in
+      # fuzz/corpus/circle_sequence/ (cargo-fuzz's default corpus dir for
+      # this target). A crash or invariant failure fails the job and leaves
+      # the minimised input in that directory on the runner.
+      - name: Run circle_sequence fuzz harness (60s)
+        working-directory: fuzz
+        env:
+          # Overrides rust-toolchain.toml (stable) at the repo root;
+          # cargo-fuzz requires nightly for -Zsanitizer.
+          RUSTUP_TOOLCHAIN: nightly
+        run: cargo fuzz run circle_sequence -- -max_total_time=60 -rss_limit_mb=2048 -print_final_stats=1
+
   secrets:
     name: Secret scan
     runs-on: ubuntu-latest
