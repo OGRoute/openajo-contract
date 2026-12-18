@@ -676,7 +676,8 @@ fn settle_if_due_requires_no_auth() {
 fn settle_if_due_pays_the_keeper_reward() {
     let f = setup();
     let [a, b, c] = &f.members;
-    // 50 % of slashes to the keeper.
+    // 5 % of slashes to the keeper — the maximum the #218 cap allows
+    // (this scenario previously used 50 %).
     let id = f.client.create_circle(
         a,
         &f.token.address,
@@ -688,7 +689,7 @@ fn settle_if_due_pays_the_keeper_reward() {
         &0,
         &true,
         &false,
-        &5_000u32,
+        &500u32,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -697,7 +698,8 @@ fn settle_if_due_pays_the_keeper_reward() {
     advance_past_deadline(&f, id);
     let keeper = Address::generate(&f.env);
     assert!(f.client.settle_if_due(&id, &keeper));
-    assert_eq!(f.token.balance(&keeper), CONTRIB / 2);
+    // c's slash is CONTRIB (100); 5 % of it is 5.
+    assert_eq!(f.token.balance(&keeper), CONTRIB * 500 / 10_000);
 }
 
 #[test]

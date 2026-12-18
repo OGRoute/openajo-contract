@@ -48,6 +48,16 @@ pub const MAX_CIRCLE_SIZE: u32 = 500;
 /// Hard cap on the protocol fee: 10 % (1 000 basis points).
 pub const MAX_FEE_BPS: u32 = 1_000;
 
+/// Hard cap on the keeper reward: 5 % (500 basis points) of the amount
+/// slashed in a cycle (#218).
+///
+/// `keeper_reward_bps` is chosen by the circle creator; without a cap a
+/// creator could set it to 10 000 (100 %) and route every slashed unit to
+/// whoever calls `settle_cycle`. `create_circle` (and its variants)
+/// reverts with `BadParams` above this bound — analogous to
+/// [`MAX_FEE_BPS`] for the protocol fee.
+pub const MAX_KEEPER_REWARD_BPS: u32 = 500;
+
 /// Minimal interface of the `reputation` contract (same workspace).
 /// `context` is this circle's id, recorded in the reputation event so an
 /// outcome can be traced back to the circle that produced it.
@@ -80,6 +90,8 @@ impl CircleContract {
                 fee_bps: 0,
                 fee_recipient: admin.clone(),
                 min_contribution: 0,
+                creation_fee: 0,
+                creation_fee_token: None,
             },
         );
         env.storage().instance().set(&DataKey::Count, &0u32);
@@ -112,6 +124,26 @@ impl CircleContract {
         config.min_contribution = amount;
         env.storage().instance().set(&DataKey::Config, &config);
         extend_instance(&env);
+    }
+
+    /// Admin only: set the flat protocol fee charged to the creator on
+    /// every `create_circle` (#217), denominated in `token` (raw units,
+    /// independent of the created circle's own token). The fee is
+    /// transferred from the creator to `config.fee_recipient` before the
+    /// creator's deposit is escrowed; a fee of 0 disables it (no transfer
+    /// is attempted). Panics `BadParams` when `fee` is negative.
+    /// Requires `config.admin` auth; emits a `FeeUpdated` event.
+    pub fn set_creation_fee(env: Env, fee: i128, token: Address) {
+        let mut config: GlobalConfig = storage::read_config(&env);
+        config.admin.require_auth();
+        if fee < 0 {
+            panic_with_error!(&env, Error::BadParams);
+        }
+        config.creation_fee = fee;
+        config.creation_fee_token = Some(token.clone());
+        env.storage().instance().set(&DataKey::Config, &config);
+        extend_instance(&env);
+        events::fee_updated(&env, fee, &token, &config.fee_recipient);
     }
 
     /// Creator only: open a new circle and escrow the creator's deposit.
@@ -336,6 +368,8 @@ impl CircleContract {
         validation::validate_circle_open(&circle, &env);
         let members = storage::read_members(&env, circle_id);
         let tok = token::Client::new(&env, &circle.token);
+        let total_members = members.len();
+        let mut refunded_count: u32 = 0;
         for m in members.iter() {
             let mut state = storage::read_member(&env, circle_id, &m);
             if state.deposit_remaining > 0 {
@@ -346,12 +380,17 @@ impl CircleContract {
                 );
                 state.deposit_remaining = 0;
                 storage::write_member(&env, circle_id, &m, &state);
+                refunded_count += 1;
             }
         }
         circle.status = CircleStatus::Cancelled;
         circle.ended_at = env.ledger().timestamp();
         storage::write_circle(&env, circle_id, &circle);
         events::cancel(&env, circle_id);
+        // #223: an `Open` circle is by definition not yet full, so a cancel
+        // is always a partial-member cancel; report how many deposits were
+        // actually refunded vs. the member count for indexer reconciliation.
+        events::cancel_partial(&env, circle_id, refunded_count, total_members);
         // Circle cancelled: decrement creator's open circle count.
         let open_key = DataKey::OpenCircles(circle.creator.clone());
         let open_count: u32 = env.storage().persistent().get(&open_key).unwrap_or(0);
@@ -419,6 +458,25 @@ impl CircleContract {
     /// the deadline plus grace not yet passed). No auth is required.
     pub fn settle_if_due(env: Env, circle_id: u32, keeper: Address) -> bool {
         settlement::settle_if_due(env, circle_id, keeper)
+    }
+
+    /// Admin only, emergency override (#224): skip the current cycle's
+    /// payout entirely instead of settling it — e.g. when the member due
+    /// to receive this cycle is irretrievably defaulted and paying anyone
+    /// (or slashing the whole circle against the deadline) would be wrong.
+    /// The contributions already escrowed for this cycle stay in the
+    /// contract as `carried_pot` and are added to the next cycle's pot;
+    /// nobody is slashed or has a miss recorded for the skipped cycle, and
+    /// the skipped recipient forfeits this turn (marked `received`).
+    ///
+    /// Guarded by `config.admin` auth and a deadline timelock: panics
+    /// `BadStatus` unless the circle is `Active` and the current ledger
+    /// time is strictly before the cycle deadline
+    /// (`started_at + (current_cycle + 1) * period_secs`) — at or after the
+    /// deadline the members' grace-period rights apply and the normal
+    /// `settle_cycle` path must be used. Emits a `CycleSkipped` event.
+    pub fn force_skip_cycle(env: Env, circle_id: u32) {
+        settlement::force_skip_cycle(env, circle_id);
     }
 
     /// Creator only, before the first cycle settles: store a custom payout
@@ -528,9 +586,10 @@ impl CircleContract {
     // ---- Protocol fee accounting (#261) -----------------------------------
 
     /// Anyone: the cumulative protocol fees transferred to the fee recipient
-    /// across every settlement since the counter was last reset. Fees are
-    /// streamed to `config.fee_recipient` as each cycle settles; this is the
-    /// running total for accounting, not a balance held by the contract.
+    /// since the counter was last reset — settlement fees (`fee_bps`,
+    /// streamed as each cycle settles, #261) plus flat creation fees charged
+    /// in `create_circle` (#217). This is the running total for accounting,
+    /// not a balance held by the contract.
     pub fn get_total_fees_collected(env: Env) -> i128 {
         env.storage()
             .instance()
@@ -730,13 +789,16 @@ impl CircleContract {
 
     /// Returns the pot that would be collected if `settle_cycle` ran right now:
     /// each active member's contribution when they have paid, or the slash
-    /// amount (`min(deposit_remaining, contribution)`) when they have not.
-    /// Defaulted and exited members do not contribute to the pot.
+    /// amount (`min(deposit_remaining, contribution)`) when they have not,
+    /// plus any pot carried over from a force-skipped cycle (`carried_pot`,
+    /// #224). Defaulted and exited members do not contribute to the pot.
     pub fn pot_preview(env: Env, circle_id: u32) -> i128 {
         let circle = storage::read_circle(&env, circle_id);
         let members = storage::read_members(&env, circle_id);
         let cycle = circle.current_cycle;
-        let mut pot: i128 = 0;
+        // Contributions rolled over from a force-skipped cycle (#224) are
+        // part of the next payout, exactly as `settle_cycle` treats them.
+        let mut pot: i128 = circle.carried_pot;
         for m in members.iter() {
             let st = storage::read_member(&env, circle_id, &m);
             if !st.is_active() {
@@ -774,6 +836,13 @@ fn create_circle_inner(
     creator.require_auth();
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
 
+    // #218: cap the keeper reward the creator may configure. Without this a
+    // creator could set `keeper_reward_bps` to 10 000 and drain every
+    // slashed unit to whoever calls `settle_cycle`.
+    if keeper_reward_bps > MAX_KEEPER_REWARD_BPS {
+        panic_with_error!(&env, Error::BadParams);
+    }
+
     // #260: when the token allow-list is enforced, reject any token that is
     // not on it before escrowing the creator's deposit.
     let allowlist_enabled: bool = env
@@ -800,6 +869,32 @@ fn create_circle_inner(
     }
 
     let id: u32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+
+    // #217: charge the flat creation fee to `fee_recipient` before any
+    // escrow, so a creator who cannot pay it creates nothing. A zero fee
+    // (the default) attempts no transfer at all — in particular no token
+    // needs to be configured. The amount is added to the cumulative
+    // protocol-fee counter (#261) since it is streamed to the same
+    // recipient; a transfer failure aborts the whole creation.
+    if config.creation_fee > 0 {
+        let fee_token: Address = match &config.creation_fee_token {
+            Some(token) => token.clone(),
+            None => panic_with_error!(&env, Error::BadParams),
+        };
+        token::Client::new(&env, &fee_token).transfer(
+            &creator,
+            &config.fee_recipient,
+            &config.creation_fee,
+        );
+        let total_fees: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalFees)
+            .unwrap_or(0);
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalFees, &(total_fees + config.creation_fee));
+    }
 
     if deposit > 0 {
         token::Client::new(&env, &token).transfer(
@@ -829,6 +924,7 @@ fn create_circle_inner(
         keeper_reward_bps,
         max_misses,
         min_score,
+        carried_pot: 0,
     };
     storage::write_circle(&env, id, &circle);
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
@@ -857,3 +953,5 @@ mod test_views;
 mod test_limits;
 
 mod test_features;
+
+mod test_issues_217_218_223_224;

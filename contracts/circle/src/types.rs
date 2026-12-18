@@ -47,6 +47,15 @@ pub struct GlobalConfig {
     /// 0 = no floor (the initialization default). Set by the admin with
     /// `set_min_contribution`.
     pub min_contribution: i128,
+    /// Flat protocol fee charged to the creator on every `create_circle`,
+    /// in raw units of `creation_fee_token` (#217). 0 = no fee (the
+    /// initialization default): creation transfers nothing. Set by the
+    /// admin with `set_creation_fee`.
+    pub creation_fee: i128,
+    /// Token the flat `creation_fee` is denominated in (#217). `None`
+    /// until the admin configures a fee with `set_creation_fee`; only
+    /// meaningful while `creation_fee > 0`.
+    pub creation_fee_token: Option<Address>,
 }
 
 /// Lifecycle state of a circle.
@@ -131,6 +140,11 @@ pub struct Circle {
     /// imposes no gate, so anyone may join. Checked against the `reputation`
     /// contract's `get_score` at join time (#263).
     pub min_score: Option<u32>,
+    /// Contributions already escrowed for cycles the admin skipped with
+    /// `force_skip_cycle` (#224), raw token units. Added to the next
+    /// settled cycle's pot so skipping a payout does not strand funds or
+    /// lose member contributions. 0 unless a cycle was skipped.
+    pub carried_pot: i128,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the

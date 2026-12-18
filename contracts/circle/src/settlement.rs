@@ -98,7 +98,11 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // Batch-load all MemberState entries in one pass (#255) so the pot loop
     // below does not round-trip to storage for each member.
     let old_slashed_total = circle.slashed_total;
-    let mut pot: i128 = 0;
+    // #224: contributions escrowed for a force-skipped cycle were kept in
+    // the contract instead of being paid out; they join this cycle's pot
+    // (and are cleared below once this settlement has distributed them).
+    let carried_pot = circle.carried_pot;
+    let mut pot: i128 = carried_pot;
     let mut payers: Vec<Address> = vec![&env];
     let mut slashed_who: Vec<Address> = vec![&env];
     let mut slashed_amt: Vec<i128> = vec![&env];
@@ -219,6 +223,9 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
             // when there is no recipient.
             let n = payers.len();
             if n > 0 {
+                // `pot` includes any carried-over skipped pot (#224), so
+                // `slash_total` here is slashes plus carried funds, split
+                // among the payers together with their contributions.
                 let slash_total = pot - circle.contribution * (n as i128);
                 let share = slash_total / (n as i128);
                 let remainder = slash_total - share * (n as i128);
@@ -239,6 +246,25 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                     let amount = slashed_amt.get_unchecked(i);
                     if amount > 0 {
                         tok.transfer(&this, &w, &amount);
+                    }
+                }
+                // A pot carried over from a force-skipped cycle (#224) is
+                // split equally among the slashed members here; with no
+                // payers and no slashes there is nobody left to refund it
+                // to (the skipped cycle's payers are not tracked) and it
+                // stays in the contract.
+                let n_slashed = slashed_who.len();
+                if carried_pot > 0 && n_slashed > 0 {
+                    let share = carried_pot / (n_slashed as i128);
+                    let remainder = carried_pot - share * (n_slashed as i128);
+                    for (i, w) in (0_u32..).zip(slashed_who.iter()) {
+                        let mut amount = share;
+                        if i == 0 {
+                            amount += remainder;
+                        }
+                        if amount > 0 {
+                            tok.transfer(&this, &w, &amount);
+                        }
                     }
                 }
             }
@@ -283,8 +309,141 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     } else {
         circle.current_cycle = cycle + 1;
     }
+    // The carried-over pot was folded into this settlement's pot above and
+    // distributed (to the recipient, or refunded/split in the no-recipient
+    // edge), so it must not be paid again next cycle (#224).
+    circle.carried_pot = 0;
     crate::storage::write_circle(&env, circle_id, &circle);
 
     // ── Clear re-entrancy guard ──────────────────────────────────────────────
     env.storage().instance().remove(&guard_key);
+}
+
+/// Emergency admin override (#224): skip the current cycle entirely.
+///
+/// Callable only by the configured admin, only on an `Active` circle, and
+/// only strictly before the current cycle's deadline — the timelock that
+/// keeps the override inside the window where no member yet has a
+/// grace-period right to be slashed or settled against. At or after the
+/// deadline this panics `BadStatus`, as it does for any non-`Active`
+/// circle (including `Completed`).
+///
+/// Effects: contributions already escrowed for the skipped cycle stay in
+/// the contract and are added to `carried_pot`, so the next settled cycle
+/// pays them out on top of its own pot; the cycle's `Paid` flags are
+/// cleared so payers contribute afresh next cycle; no member is slashed
+/// or gets a miss for the skipped cycle; and the member who would have
+/// received this cycle (custom payout order if set, otherwise join
+/// order) forfeits the turn (`received = true`) — they stay in the circle
+/// and keep contributing, but are not paid for the skipped cycle. If that
+/// was the last member still owed a payout, the circle completes instead:
+/// the carried pot is split among this cycle's payers (falling back to all
+/// members when nobody paid this cycle) and deposits are returned.
+///
+/// Emits `CycleSkipped` (and `complete` when the skip finishes the circle).
+pub fn force_skip_cycle(env: Env, circle_id: u32) {
+    let config: GlobalConfig = crate::storage::read_config(&env);
+    config.admin.require_auth();
+
+    let mut circle = crate::storage::read_circle(&env, circle_id);
+    if circle.status != CircleStatus::Active {
+        panic_with_error!(&env, Error::BadStatus);
+    }
+    let now = env.ledger().timestamp();
+    let cycle = circle.current_cycle;
+    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+    if now >= deadline {
+        panic_with_error!(&env, Error::BadStatus);
+    }
+
+    let members = crate::storage::read_members(&env, circle_id);
+    let tok = token::Client::new(&env, &circle.token);
+    let this = env.current_contract_address();
+
+    // Escrowed contributions for this cycle roll into the next cycle's pot
+    // via `carried_pot`; clear the Paid flags so the same members can
+    // contribute again next cycle. Unpaid members simply do not pay for
+    // the skipped cycle — no slash, no miss.
+    let mut payers: Vec<Address> = vec![&env];
+    let mut collected: i128 = 0;
+    for m in members.iter() {
+        let st = crate::storage::read_member(&env, circle_id, &m);
+        if st.is_active() && crate::storage::is_paid(&env, circle_id, cycle, &m) {
+            payers.push_back(m.clone());
+            collected += circle.contribution;
+            env.storage()
+                .temporary()
+                .remove(&DataKey::Paid(circle_id, cycle, m.clone()));
+        }
+    }
+    let carried_pot = circle.carried_pot + collected;
+    circle.carried_pot = carried_pot;
+
+    // The skipped recipient forfeits this turn.
+    let custom_order = crate::storage::read_payout_order(&env, circle_id);
+    let order: &Vec<Address> = custom_order.as_ref().unwrap_or(&members);
+    let mut skipped_recipient: Option<Address> = None;
+    for m in order.iter() {
+        let st = crate::storage::read_member(&env, circle_id, &m);
+        if st.is_active() && !st.received {
+            skipped_recipient = Some(m.clone());
+            break;
+        }
+    }
+    if let Some(r) = &skipped_recipient {
+        let mut st = crate::storage::read_member(&env, circle_id, r);
+        st.received = true;
+        crate::storage::write_member(&env, circle_id, r, &st);
+    }
+
+    crate::events::cycle_skipped(&env, circle_id, cycle, carried_pot, &skipped_recipient);
+
+    // If the forfeited turn was the last one owed, the circle is finished:
+    // refund the carried pot to this cycle's payers and return deposits,
+    // mirroring the completion path in settlement, so nothing strands.
+    let mut remaining = false;
+    for m in members.iter() {
+        let st = crate::storage::read_member(&env, circle_id, &m);
+        if st.is_active() && !st.received {
+            remaining = true;
+            break;
+        }
+    }
+
+    if skipped_recipient.is_some() && !remaining {
+        let distribute_to: &Vec<Address> = if payers.is_empty() { &members } else { &payers };
+        let n = distribute_to.len();
+        if carried_pot > 0 && n > 0 {
+            let share = carried_pot / (n as i128);
+            let remainder = carried_pot - share * (n as i128);
+            for (i, p) in (0_u32..).zip(distribute_to.iter()) {
+                let mut amount = share;
+                if i == 0 {
+                    amount += remainder;
+                }
+                if amount > 0 {
+                    tok.transfer(&this, &p, &amount);
+                }
+            }
+        }
+        circle.carried_pot = 0;
+        circle.status = CircleStatus::Completed;
+        circle.ended_at = now;
+        let rep = ReputationClient::new(&env, &config.reputation);
+        for m in members.iter() {
+            let mut st = crate::storage::read_member(&env, circle_id, &m);
+            if st.is_active() {
+                if st.deposit_remaining > 0 {
+                    tok.transfer(&this, &m, &st.deposit_remaining);
+                    st.deposit_remaining = 0;
+                    crate::storage::write_member(&env, circle_id, &m, &st);
+                }
+                rep.report_completion(&this, &m, &(circle_id as u64));
+            }
+        }
+        crate::events::complete(&env, circle_id);
+    } else {
+        circle.current_cycle = cycle + 1;
+    }
+    crate::storage::write_circle(&env, circle_id, &circle);
 }

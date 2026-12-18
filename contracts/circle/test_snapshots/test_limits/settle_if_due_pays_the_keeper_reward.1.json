@@ -158,7 +158,7 @@
                   "bool": false
                 },
                 {
-                  "u32": 5000
+                  "u32": 500
                 }
               ]
             }
@@ -588,6 +588,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "carried_pot"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "contribution"
                     },
                     "val": {
@@ -639,7 +647,7 @@
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
-                      "u32": 5000
+                      "u32": 500
                     }
                   },
                   {
@@ -1050,6 +1058,20 @@
                           },
                           {
                             "key": {
+                              "symbol": "creation_fee"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "creation_fee_token"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "fee_bps"
                             },
                             "val": {
@@ -1289,7 +1311,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "1000"
+                      "i128": "1045"
                     }
                   },
                   {
@@ -1445,7 +1467,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "50"
+                      "i128": "5"
                     }
                   },
                   {

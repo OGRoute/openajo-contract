@@ -26,10 +26,11 @@ jobs:
       #
       # Raised from 16384 / 4096, which `main` had already outgrown (the step
       # was never reached while earlier steps failed). Sizes as of 2026-12
-      # (after the #260–#263 features): circle 35565, reputation 10196. Each
-      # budget leaves roughly 15 % headroom so a real regression still fails
-      # the step.
-      CIRCLE_WASM_BUDGET: "40960"
+      # (after the #260–#263 features): circle 35565, reputation 10196.
+      # Raised again for the #217/#218/#223/#224 features (creation fee,
+      # keeper cap, force-skip): circle 42670. Each budget leaves roughly
+      # 15 % headroom so a real regression still fails the step.
+      CIRCLE_WASM_BUDGET: "49152"
       REPUTATION_WASM_BUDGET: "11776"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -3614,7 +3614,8 @@ fn keeper_receives_reward_from_slashes_not_from_contributions() {
 
 #[test]
 fn keeper_reward_is_zero_when_no_slashes_occur() {
-    const KEEPER_BPS: u32 = 1_000; // 10 %
+    // 5 % — the maximum `keeper_reward_bps` the cap (#218) allows.
+    const KEEPER_BPS: u32 = 500;
     let f = setup();
     let [a, b, c] = &f.members;
     let keeper = Address::generate(&f.env); // unfunded: starts at 0

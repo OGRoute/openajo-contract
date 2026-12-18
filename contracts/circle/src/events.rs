@@ -12,7 +12,7 @@
 //! change (openajo-contract#12 / openajo-app#22) rather than riding along with
 //! an SDK bump. The deprecated call is deliberate until then.
 
-use soroban_sdk::{symbol_short, Address, Env, Vec};
+use soroban_sdk::{symbol_short, Address, Env, Symbol, Vec};
 
 /// Emitted once when the contract is initialized, with the admin that took
 /// control and the reputation contract it reports to.
@@ -148,6 +148,50 @@ pub fn allowlist_set(env: &Env, enabled: bool) {
     env.events().publish(
         (symbol_short!("circle"), symbol_short!("allowset")),
         enabled,
+    );
+}
+
+/// Emitted when the admin sets the flat per-circle creation fee (#217),
+/// with the fee amount, the token it is charged in, and the recipient it
+/// is forwarded to on each `create_circle`.
+pub fn fee_updated(env: &Env, fee: i128, token: &Address, fee_recipient: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), Symbol::new(env, "fee_updated")),
+        (fee, token.clone(), fee_recipient.clone()),
+    );
+}
+
+/// Emitted when the creator cancels an `Open` (not yet full) circle (#223),
+/// alongside `cancel`: how many members actually had a deposit refunded
+/// (`refunded_count`, members with a zero deposit are not counted) versus
+/// the total members in the circle at cancellation (`total_members`, which
+/// is below `size` for every `Open` circle). Lets an indexer reconcile
+/// partial-circle refunds without re-reading member state.
+pub fn cancel_partial(env: &Env, id: u32, refunded_count: u32, total_members: u32) {
+    env.events().publish(
+        (
+            symbol_short!("circle"),
+            Symbol::new(env, "circle_cancelled_partial"),
+        ),
+        (id, refunded_count, total_members),
+    );
+}
+
+/// Emitted when the admin skips a cycle with `force_skip_cycle` (#224),
+/// with the circle, the cycle that was skipped, the pot carried into the
+/// next cycle (this cycle's escrowed contributions plus any pot already
+/// carried), and the recipient whose turn was forfeited (`None` in the
+/// unreachable case where no active member was owed a payout).
+pub fn cycle_skipped(
+    env: &Env,
+    id: u32,
+    cycle: u32,
+    carried_pot: i128,
+    skipped_recipient: &Option<Address>,
+) {
+    env.events().publish(
+        (symbol_short!("circle"), Symbol::new(env, "cycle_skipped")),
+        (id, cycle, carried_pot, skipped_recipient.clone()),
     );
 }
 
