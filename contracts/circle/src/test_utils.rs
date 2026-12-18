@@ -71,6 +71,8 @@ pub(crate) fn params(token: &Address, size: u32) -> CircleParams {
         period_secs: PERIOD,
         max_misses: 0,
         min_score: None,
+        slash_bps: crate::MAX_SLASH_BPS,
+        post_payout_lock_secs: 0,
     }
 }
 

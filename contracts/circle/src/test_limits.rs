@@ -203,6 +203,8 @@ fn create_max_misses_circle(f: &Fixture, max_misses: u32) -> u32 {
             period_secs: PERIOD,
             max_misses,
             min_score: None,
+            slash_bps: crate::MAX_SLASH_BPS,
+            post_payout_lock_secs: 0,
         },
     );
     f.client.join(&id, b);
@@ -318,6 +320,7 @@ fn member_at_max_misses_is_exited_with_the_rest_of_their_deposit() {
             defaulted: false,
             misses: 2,
             exited: true,
+            received_at: 0,
         }
     );
     // With c out of the rotation, a and b have both received: complete.

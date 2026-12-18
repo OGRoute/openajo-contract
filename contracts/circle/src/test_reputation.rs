@@ -164,6 +164,8 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
     f.client.contribute(&circle_b, b);
     f.client.contribute(&circle_b, c);
     f.client.settle_cycle(&circle_b, &f.members[0]);
+    // #227: b is paid B's first pot here, which stamps `received_at`.
+    let b_paid_in_b = f.env.ledger().timestamp();
     f.client.contribute(&circle_a, a);
     f.client.contribute(&circle_a, b);
     advance_past_deadline(&f, circle_a);
@@ -181,6 +183,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             defaulted: false,
             misses: 0,
             exited: false,
+            received_at: 0,
         }
     );
     assert_eq!(f.client.get_circle(&circle_b).slashed_total, 0);
@@ -204,6 +207,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             // Missed cycles 0 and 1.
             misses: 2,
             exited: false,
+            received_at: 0,
         }
     );
     assert_eq!(f.rep.get_reputation(c).defaulted, 1);
@@ -222,6 +226,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             defaulted: false,
             misses: 0,
             exited: false,
+            received_at: 0,
         }
     );
 
@@ -230,6 +235,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
     f.client.contribute(&circle_b, b);
     f.client.contribute(&circle_b, c);
     f.client.settle_cycle(&circle_b, &f.members[0]);
+    let c_paid_in_b = f.env.ledger().timestamp();
     assert_eq!(
         f.client.get_circle(&circle_b).status,
         CircleStatus::Completed
@@ -244,6 +250,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
                 defaulted: false,
                 misses: 0,
                 exited: false,
+                received_at: if m == c { c_paid_in_b } else { b_paid_in_b },
             }
         );
     }
