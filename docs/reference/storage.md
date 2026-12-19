@@ -1,8 +1,8 @@
 # Storage & TTL
 
-Soroban has three storage durations — instance, persistent, and temporary — and
-this contract uses all three, matched to how long each piece of data must
-outlive the ledger's automatic expiry.
+Soroban has three storage durations — instance, persistent, and temporary. These
+contracts use instance and persistent storage, matched to how long each piece of
+data must outlive the ledger's automatic expiry.
 
 ## `circle` keys
 
@@ -13,7 +13,7 @@ enum DataKey {
     Circle(u32),                // persistent — one Circle record
     Members(u32),               // persistent — Vec<Address> in join order
     Member(u32, Address),       // persistent — MemberState (incl. prepaid_cycles, #41)
-    Paid(u32, u32, Address),    // temporary  — bool, contributed for (circle, cycle, member)
+    Paid(u32, u32, Address),    // persistent — bool, contributed for (circle, cycle, member)
     Invited(u32, Address),      // persistent — bool, creator invited this address (#38)
     Paused,                     // instance — bool, admin has paused new funds (#34)
 }
@@ -27,11 +27,21 @@ the contract is in use.
 the circle itself, its member list, and each member's state. These must not
 expire while a circle is live, so every write extends their TTL.
 
-**Temporary** holds the per-cycle "has this member paid?" flags. This is the right
-choice: a `Paid(circle, cycle, member)` fact only matters until that cycle
-settles, and settlement reads it during the same active window it was written in.
-Letting it expire afterwards is free cleanup rather than a data loss — the pot
-has already been collected on the strength of it.
+**`Paid` flags** (`Paid(circle, cycle, member)`) are persistent too (#17). They
+decide whether settlement slashes a member, so an expired flag must not read as
+"unpaid". They used to be temporary storage with the default TTL, which a weekly
+or monthly cycle could outlive. An expired temporary entry is deleted for good,
+while an expired persistent entry is only archived and can be restored.
+
+Their TTL comes from the circle's own schedule rather than a constant:
+
+```text
+ledgers = (cycle deadline + grace_secs - now) / 5 s + TTL_EXTEND (~30 days)
+```
+
+capped at the network's maximum entry TTL. A period longer than that maximum can
+still archive the flag, and the client then has to restore it before settling.
+Settlement and `force_skip_cycle` delete the flags, so they do not accumulate.
 
 ## `reputation` keys
 

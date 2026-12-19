@@ -41,7 +41,13 @@ pub fn cycle_is_due(env: &Env, circle_id: u32, circle: &Circle) -> bool {
 /// `has_paid`/`get_unpaid` already reflect the prepayment at the top of
 /// the new cycle. The tokens were escrowed by `prepay_contribution`;
 /// nothing moves here.
-fn apply_prepaid_for_cycle(env: &Env, circle_id: u32, members: &Vec<Address>, cycle: u32) {
+fn apply_prepaid_for_cycle(
+    env: &Env,
+    circle_id: u32,
+    circle: &Circle,
+    members: &Vec<Address>,
+    cycle: u32,
+) {
     for m in members.iter() {
         let mut st = crate::storage::read_member(env, circle_id, &m);
         if st.is_active()
@@ -50,9 +56,7 @@ fn apply_prepaid_for_cycle(env: &Env, circle_id: u32, members: &Vec<Address>, cy
         {
             st.prepaid_cycles -= 1;
             crate::storage::write_member(env, circle_id, &m, &st);
-            env.storage()
-                .temporary()
-                .set(&DataKey::Paid(circle_id, cycle, m.clone()), &true);
+            crate::storage::write_paid(env, circle_id, cycle, &m, circle);
         }
     }
 }
@@ -222,11 +226,9 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     }
 
     // Delete the Paid flags for this cycle; they are never read again after
-    // settlement and removing them frees temporary-storage ledger entries.
+    // settlement and removing them frees ledger entries.
     for p in payers.iter() {
-        env.storage()
-            .temporary()
-            .remove(&DataKey::Paid(circle_id, cycle, p));
+        crate::storage::remove_paid(&env, circle_id, cycle, &p);
     }
 
     // 2) Compute keeper reward from this cycle's slashes only — never from
@@ -379,7 +381,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     } else {
         circle.current_cycle = cycle + 1;
         // #41: the new current cycle starts with prepaid balances applied.
-        apply_prepaid_for_cycle(&env, circle_id, &members, cycle + 1);
+        apply_prepaid_for_cycle(&env, circle_id, &circle, &members, cycle + 1);
     }
     // The carried-over pot was folded into this settlement's pot above and
     // distributed (to the recipient, or refunded/split in the no-recipient
@@ -443,9 +445,7 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
         if st.is_active() && crate::storage::is_paid(&env, circle_id, cycle, &m) {
             payers.push_back(m.clone());
             collected += circle.contribution;
-            env.storage()
-                .temporary()
-                .remove(&DataKey::Paid(circle_id, cycle, m.clone()));
+            crate::storage::remove_paid(&env, circle_id, cycle, &m);
         } else if st.is_active() && st.prepaid_cycles > 0 {
             // #41 safety net, mirroring settlement: an unapplied prepaid
             // balance funds the skipped cycle and joins the carried pot
@@ -527,7 +527,7 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
     } else {
         circle.current_cycle = cycle + 1;
         // #41: the new current cycle starts with prepaid balances applied.
-        apply_prepaid_for_cycle(&env, circle_id, &members, cycle + 1);
+        apply_prepaid_for_cycle(&env, circle_id, &circle, &members, cycle + 1);
     }
     crate::storage::write_circle(&env, circle_id, &circle);
 }

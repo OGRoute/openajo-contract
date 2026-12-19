@@ -263,3 +263,6 @@ impl ReputationContract {
 }
 
 mod test;
+
+#[cfg(test)]
+mod test_events;

@@ -166,6 +166,12 @@
                     },
                     {
                       "key": {
+                        "symbol": "join_deadline"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "max_defaults"
                       },
                       "val": "void"
@@ -290,6 +296,12 @@
                       "val": {
                         "bool": true
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "join_deadline"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -486,6 +498,12 @@
                       "val": {
                         "bool": true
                       }
+                    },
+                    {
+                      "key": {
+                        "symbol": "join_deadline"
+                      },
+                      "val": "void"
                     },
                     {
                       "key": {
@@ -871,6 +889,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
@@ -1093,6 +1117,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
@@ -1312,6 +1342,12 @@
                     "val": {
                       "bool": true
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

@@ -1,7 +1,7 @@
 //! Storage keys and helpers for the circle contract.
 
 use soroban_sdk::{contracttype, panic_with_error, Address, Env, Vec};
-use ttl_helpers::extend_persistent;
+use ttl_helpers::{extend_persistent, TTL_EXTEND};
 
 use crate::errors::Error;
 use crate::types::{Circle, GlobalConfig, MemberState};
@@ -19,7 +19,8 @@ pub enum DataKey {
     Members(u32),
     /// MemberState by (circle, address) — persistent storage.
     Member(u32, Address),
-    /// bool contributed for (circle, cycle, address) — temporary storage.
+    /// bool contributed for (circle, cycle, address) — persistent storage,
+    /// removed when the cycle settles.
     Paid(u32, u32, Address),
     /// Re-entrancy guard: set while settle_due_cycle is executing for this
     /// circle — instance storage.
@@ -99,10 +100,44 @@ pub fn write_member(env: &Env, id: u32, member: &Address, state: &MemberState) {
     extend_persistent(env, &key);
 }
 
+/// Assumed ledger close time, used to turn seconds into ledgers.
+const LEDGER_SECS: u64 = 5;
+
+/// Record that `member` has paid for `cycle` (#17).
+///
+/// The flag decides whether settlement slashes the member, so it is persistent
+/// storage: if it ever outlives its TTL it is archived and has to be restored,
+/// and is never silently read as "unpaid". Its TTL runs to the cycle deadline
+/// plus grace, plus `TTL_EXTEND` to leave time for a late settlement, capped at
+/// the network maximum.
+pub fn write_paid(env: &Env, id: u32, cycle: u32, member: &Address, circle: &Circle) {
+    let key = DataKey::Paid(id, cycle, member.clone());
+    env.storage().persistent().set(&key, &true);
+
+    let deadline = circle
+        .started_at
+        .saturating_add((u64::from(cycle) + 1).saturating_mul(circle.period_secs))
+        .saturating_add(circle.grace_secs);
+    let remaining = deadline.saturating_sub(env.ledger().timestamp());
+    let ledgers = (remaining / LEDGER_SECS)
+        .saturating_add(u64::from(TTL_EXTEND))
+        .min(u64::from(env.storage().max_ttl())) as u32;
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, ledgers, ledgers);
+}
+
+/// Delete a `Paid` flag once its cycle is settled or skipped.
+pub fn remove_paid(env: &Env, id: u32, cycle: u32, member: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::Paid(id, cycle, member.clone()));
+}
+
 /// Check if a member has paid for a given cycle.
 pub fn is_paid(env: &Env, id: u32, cycle: u32, member: &Address) -> bool {
     env.storage()
-        .temporary()
+        .persistent()
         .get(&DataKey::Paid(id, cycle, member.clone()))
         .unwrap_or(false)
 }

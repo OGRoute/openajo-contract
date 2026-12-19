@@ -640,8 +640,7 @@ impl CircleContract {
         // it is still unpaid; the rest wait in `prepaid_cycles` for their
         // own cycles to become current.
         if !current_paid {
-            let key = DataKey::Paid(circle_id, circle.current_cycle, member.clone());
-            env.storage().temporary().set(&key, &true);
+            storage::write_paid(&env, circle_id, circle.current_cycle, &member, &circle);
         }
         state.prepaid_cycles += new_future;
         storage::write_member(&env, circle_id, &member, &state);
@@ -944,8 +943,8 @@ impl CircleContract {
     }
 
     /// Returns whether `member` has contributed during the current cycle.
-    /// Unknown circles and non-members return false. This reads temporary
-    /// storage directly and does not extend its TTL.
+    /// Unknown circles and non-members return false. This reads the flag
+    /// directly and does not extend its TTL.
     pub fn get_member_contributed(env: Env, circle_id: u32, member: Address) -> bool {
         if !env.storage().persistent().has(&DataKey::Circle(circle_id))
             || !env
@@ -1271,7 +1270,6 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
     }
     let state = storage::read_member(&env, circle_id, &member);
     validation::validate_active_member(&state, &env);
-    let key = DataKey::Paid(circle_id, circle.current_cycle, member.clone());
     let paid = storage::is_paid_or_prepaid(&env, circle_id, circle.current_cycle, &member, &state);
     validation::validate_not_paid(paid, &env);
     token::Client::new(&env, &circle.token).transfer(
@@ -1279,7 +1277,7 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
         env.current_contract_address(),
         &circle.contribution,
     );
-    env.storage().temporary().set(&key, &true);
+    storage::write_paid(&env, circle_id, circle.current_cycle, &member, &circle);
     events::contrib(&env, circle_id, &member, circle.current_cycle);
     if on_behalf {
         events::contrib_for(&env, circle_id, &payer, &member, circle.current_cycle);
@@ -1429,6 +1427,10 @@ mod test_reputation;
 mod test_cost;
 
 mod test_views;
+
+mod test_events;
+
+mod test_paid_ttl;
 
 mod test_limits;
 
