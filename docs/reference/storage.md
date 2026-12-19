@@ -15,6 +15,7 @@ enum DataKey {
     Member(u32, Address),       // persistent — MemberState (incl. prepaid_cycles, #41)
     Paid(u32, u32, Address),    // temporary  — bool, contributed for (circle, cycle, member)
     Invited(u32, Address),      // persistent — bool, creator invited this address (#38)
+    Paused,                     // instance — bool, admin has paused new funds (#34)
 }
 ```
 

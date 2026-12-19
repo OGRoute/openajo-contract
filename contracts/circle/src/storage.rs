@@ -41,6 +41,9 @@ pub enum DataKey {
     /// invite-only circle (#38) — persistent storage. Written by `invite`,
     /// consumed (removed) when the address joins.
     Invited(u32, Address),
+    /// bool: set while the admin has paused new funds entering (#34).
+    /// Instance storage.
+    Paused,
 }
 
 /// Read the global config from instance storage.

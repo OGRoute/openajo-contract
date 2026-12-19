@@ -15,6 +15,19 @@ here without a version bump.
 
 ### Added
 
+- **Interface change (0.3.0).** `circle`: admin emergency pause (#34).
+  `set_paused`/`is_paused`; creating, joining, contributing and prepaying revert
+  with the new `Paused (26)`. Leaving, cancelling, expiring and settling are
+  never blocked, so deadlines keep running and missed cycles still slash.
+- **Interface change.** `circle`: optional `join_deadline` on `Circle` and
+  `CircleParams`, with permissionless `expire` refunding an unfilled circle (#35);
+  new `JoinClosed (27)` and `expire` event. Callers building `CircleParams` must
+  now supply the field (`None` keeps the old behaviour).
+- **Interface change.** `circle`: `transfer_creator` (#36), with a `creator`
+  event.
+- `circle`: a creator who is the only member may `leave`, which cancels the
+  circle instead of reverting with `IsCreator` (#37).
+
 - **Interface change.** `circle`: creator-managed invite allow-list for
   invite-only circles (#38). `invite(circle_id, creator, member)` (creator
   only, while `Open`) records `DataKey::Invited(circle_id, member)`; an

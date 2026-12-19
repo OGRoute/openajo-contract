@@ -126,6 +126,10 @@ pub struct Circle {
     /// settled cycle's pot so skipping a payout does not strand funds or
     /// lose member contributions. 0 unless a cycle was skipped.
     pub carried_pot: i128,
+    /// Last ledger timestamp (inclusive) at which the circle accepts joins
+    /// (#35). After it, anyone may `expire` a circle that is still `Open`.
+    /// `None` = no deadline. Set at creation through `CircleParams`.
+    pub join_deadline: Option<u64>,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -152,6 +156,9 @@ pub struct CircleParams {
     pub description: Option<Bytes>,
     /// When true, joining requires an invite code set by the creator.
     pub invite_only: bool,
+    /// See [`Circle::join_deadline`] (#35). Must be in the future. `None` = no
+    /// deadline.
+    pub join_deadline: Option<u64>,
 }
 
 #[contracttype]

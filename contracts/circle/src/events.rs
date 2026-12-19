@@ -45,6 +45,27 @@ pub fn remove(env: &Env, id: u32, member: &Address) {
     );
 }
 
+/// Emitted when the admin pauses or unpauses the contract (#34).
+pub fn paused(env: &Env, paused: bool) {
+    env.events()
+        .publish((symbol_short!("circle"), symbol_short!("paused")), paused);
+}
+
+/// Emitted when an unfilled circle is expired after its join deadline (#35),
+/// alongside the usual `cancel` events.
+pub fn expire(env: &Env, id: u32) {
+    env.events()
+        .publish((symbol_short!("circle"), symbol_short!("expire")), id);
+}
+
+/// Emitted when the creator role of an `Open` circle moves (#36).
+pub fn creator_transferred(env: &Env, id: u32, from: &Address, to: &Address) {
+    env.events().publish(
+        (symbol_short!("circle"), symbol_short!("creator")),
+        (id, from.clone(), to.clone()),
+    );
+}
+
 pub fn start(env: &Env, id: u32) {
     env.events()
         .publish((symbol_short!("circle"), symbol_short!("start")), id);

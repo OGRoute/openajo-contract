@@ -35,6 +35,9 @@ Topic namespace: `circle`.
 | `payout` | `(id: u32, recipient: Address, amount: i128, cycle: u32)` | The pot is paid out |
 | `complete` | `id: u32` | The circle completes |
 | `cancel` | `id: u32` | An open circle is cancelled |
+| `expire` | `id: u32` | An unfilled circle is expired after its join deadline; the cancel events follow (#35) |
+| `creator` | `(id: u32, from: Address, to: Address)` | The creator role of an open circle is transferred (#36) |
+| `paused` | `paused: bool` | The admin pauses or unpauses new funds (#34) |
 
 Note that `start`, `complete`, and `cancel` publish a bare `u32`, not a tuple —
 they carry only the circle id. The others publish tuples.

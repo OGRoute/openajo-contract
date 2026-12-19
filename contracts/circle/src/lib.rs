@@ -252,6 +252,7 @@ impl CircleContract {
             Bytes::new(&env),
             None,
             false,
+            None,
         )
     }
 
@@ -292,6 +293,7 @@ impl CircleContract {
             Bytes::new(&env),
             None,
             false,
+            None,
         )
     }
 
@@ -318,6 +320,7 @@ impl CircleContract {
             params.name,
             params.description,
             params.invite_only,
+            params.join_deadline,
         )
     }
 
@@ -394,13 +397,20 @@ impl CircleContract {
         storage::is_invited(&env, circle_id, &member)
     }
 
-    /// Member only, while Open, not the creator: exit and reclaim the deposit.
+    /// Member only, while Open: exit and reclaim the deposit. The creator can
+    /// leave only when they are the sole member, which cancels the circle
+    /// (#37); with others in it they panic `IsCreator` and must `cancel` or
+    /// `transfer_creator` first.
     pub fn leave(env: Env, circle_id: u32, member: Address) {
         member.require_auth();
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_circle_open(&circle, &env);
-        validation::validate_not_creator(&circle, &member, &env);
         let mut members = storage::read_members(&env, circle_id);
+        if member == circle.creator && members.len() == 1 {
+            cancel_open_circle(&env, circle_id, circle);
+            return;
+        }
+        validation::validate_not_creator(&circle, &member, &env);
         let state = storage::read_member(&env, circle_id, &member);
 
         if state.deposit_remaining > 0 {
@@ -455,41 +465,96 @@ impl CircleContract {
     /// Creator only, while Open: cancel and refund every member's deposit.
     pub fn cancel(env: Env, circle_id: u32, creator: Address) {
         creator.require_auth();
+        let circle = storage::read_circle(&env, circle_id);
+        validation::validate_is_creator(&circle, &creator, &env);
+        validation::validate_circle_open(&circle, &env);
+        cancel_open_circle(&env, circle_id, circle);
+    }
+
+    /// Permissionless: once an `Open` circle's `join_deadline` has passed,
+    /// anyone may expire it, refunding every member's deposit and marking it
+    /// `Cancelled` (#35). No auth is required, so deposits cannot be stranded
+    /// by a creator who has disappeared. Not blocked by a pause.
+    ///
+    /// Panics `BadStatus` unless the circle is `Open` and has a deadline, and
+    /// `NotDue` while `timestamp <= join_deadline`.
+    pub fn expire(env: Env, circle_id: u32) {
+        let circle = storage::read_circle(&env, circle_id);
+        validation::validate_circle_open(&circle, &env);
+        let deadline = match circle.join_deadline {
+            Some(deadline) => deadline,
+            None => panic_with_error!(&env, Error::BadStatus),
+        };
+        if env.ledger().timestamp() <= deadline {
+            panic_with_error!(&env, Error::NotDue);
+        }
+        events::expire(&env, circle_id);
+        cancel_open_circle(&env, circle_id, circle);
+    }
+
+    /// Creator only, while Open: hand the creator role to another member
+    /// (#36). Requires auth from both `creator` and `new_creator`. Join order,
+    /// and so payout order, is unchanged; the old creator becomes an ordinary
+    /// member and may `leave`. The circle moves from the old creator's open
+    /// circle count to the new one's.
+    ///
+    /// Panics `NotCreator`, `BadStatus` unless `Open`, `NotMember` if
+    /// `new_creator` is not in the circle, `BadParams` if it is already the
+    /// creator, and `OpenCircleCapExceeded` if the new creator is at the cap.
+    pub fn transfer_creator(env: Env, circle_id: u32, creator: Address, new_creator: Address) {
+        creator.require_auth();
+        // Before the second `require_auth`: one address cannot authorize the
+        // same invocation twice, which would surface as a host auth error.
+        if new_creator == creator {
+            panic_with_error!(&env, Error::BadParams);
+        }
+        new_creator.require_auth();
         let mut circle = storage::read_circle(&env, circle_id);
         validation::validate_is_creator(&circle, &creator, &env);
         validation::validate_circle_open(&circle, &env);
-        let members = storage::read_members(&env, circle_id);
-        let tok = token::Client::new(&env, &circle.token);
-        let total_members = members.len();
-        let mut refunded_count: u32 = 0;
-        for m in members.iter() {
-            let mut state = storage::read_member(&env, circle_id, &m);
-            if state.deposit_remaining > 0 {
-                tok.transfer(
-                    &env.current_contract_address(),
-                    &m,
-                    &state.deposit_remaining,
-                );
-                state.deposit_remaining = 0;
-                storage::write_member(&env, circle_id, &m, &state);
-                refunded_count += 1;
-            }
+        // Panics `NotMember` for an address that is not in the circle.
+        storage::read_member(&env, circle_id, &new_creator);
+
+        let config = storage::read_config(&env);
+        let new_key = DataKey::OpenCircles(new_creator.clone());
+        let new_count: u32 = env.storage().persistent().get(&new_key).unwrap_or(0);
+        if new_count >= config.open_circle_cap {
+            panic_with_error!(&env, Error::OpenCircleCapExceeded);
         }
-        circle.status = CircleStatus::Cancelled;
-        circle.ended_at = env.ledger().timestamp();
+        env.storage().persistent().set(&new_key, &(new_count + 1));
+        extend_persistent(&env, &new_key);
+        release_open_slot(&env, &creator);
+
+        circle.creator = new_creator.clone();
         storage::write_circle(&env, circle_id, &circle);
-        events::cancel(&env, circle_id);
-        // #223: an `Open` circle is by definition not yet full, so a cancel
-        // is always a partial-member cancel; report how many deposits were
-        // actually refunded vs. the member count for indexer reconciliation.
-        events::cancel_partial(&env, circle_id, refunded_count, total_members);
-        // Circle cancelled: decrement creator's open circle count.
-        let open_key = DataKey::OpenCircles(circle.creator.clone());
-        let open_count: u32 = env.storage().persistent().get(&open_key).unwrap_or(0);
-        if open_count > 0 {
-            env.storage().persistent().set(&open_key, &(open_count - 1));
-            extend_persistent(&env, &open_key);
-        }
+        extend_instance(&env);
+        events::creator_transferred(&env, circle_id, &creator, &new_creator);
+    }
+
+    /// Admin only: pause or unpause new funds entering the contract (#34).
+    /// While paused, `create_circle*`, `join`, `join_circle`, `contribute`,
+    /// `contribute_for` and `prepay_contribution` revert with `Paused`.
+    /// `leave`, `remove_member`, `cancel`, `expire` and `settle_cycle` are never
+    /// blocked.
+    ///
+    /// Settlement keeps running, so a cycle whose deadline passes during a
+    /// pause slashes members who could not contribute. Unpause before the
+    /// affected deadlines, or account for that.
+    /// Requires `config.admin` auth; emits `paused`.
+    pub fn set_paused(env: Env, paused: bool) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        env.storage().instance().set(&DataKey::Paused, &paused);
+        extend_instance(&env);
+        events::paused(&env, paused);
+    }
+
+    /// Anyone: whether the contract is paused (#34).
+    pub fn is_paused(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false)
     }
 
     /// Member only, while Active: pay this cycle's contribution.
@@ -538,6 +603,7 @@ impl CircleContract {
     /// funds. Emits a `prepaid` event with the cycles funded and amount.
     pub fn prepay_contribution(env: Env, circle_id: u32, member: Address, cycles: u32) {
         member.require_auth();
+        require_not_paused(&env);
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_circle_active(&circle, &env);
         if env.ledger().timestamp() < circle.started_at {
@@ -999,6 +1065,59 @@ impl CircleContract {
     }
 }
 
+fn require_not_paused(env: &Env) {
+    if env
+        .storage()
+        .instance()
+        .get(&DataKey::Paused)
+        .unwrap_or(false)
+    {
+        panic_with_error!(env, Error::Paused);
+    }
+}
+
+/// One fewer `Open` circle counted against `creator`'s cap.
+fn release_open_slot(env: &Env, creator: &Address) {
+    let key = DataKey::OpenCircles(creator.clone());
+    let count: u32 = env.storage().persistent().get(&key).unwrap_or(0);
+    if count > 0 {
+        env.storage().persistent().set(&key, &(count - 1));
+        extend_persistent(env, &key);
+    }
+}
+
+/// Refunds every member of an `Open` circle and marks it `Cancelled`. The one
+/// cancel path, shared by `cancel`, `expire` (#35) and a sole creator's
+/// `leave` (#37); callers do the authorization and status checks.
+fn cancel_open_circle(env: &Env, circle_id: u32, mut circle: Circle) {
+    let members = storage::read_members(env, circle_id);
+    let tok = token::Client::new(env, &circle.token);
+    let total_members = members.len();
+    let mut refunded_count: u32 = 0;
+    for m in members.iter() {
+        let mut state = storage::read_member(env, circle_id, &m);
+        if state.deposit_remaining > 0 {
+            tok.transfer(
+                &env.current_contract_address(),
+                &m,
+                &state.deposit_remaining,
+            );
+            state.deposit_remaining = 0;
+            storage::write_member(env, circle_id, &m, &state);
+            refunded_count += 1;
+        }
+    }
+    circle.status = CircleStatus::Cancelled;
+    circle.ended_at = env.ledger().timestamp();
+    storage::write_circle(env, circle_id, &circle);
+    events::cancel(env, circle_id);
+    // #223: an `Open` circle is by definition not yet full, so a cancel is
+    // always a partial-member cancel; report how many deposits were actually
+    // refunded vs. the member count for indexer reconciliation.
+    events::cancel_partial(env, circle_id, refunded_count, total_members);
+    release_open_slot(env, &circle.creator);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_circle_inner(
     env: Env,
@@ -1020,8 +1139,13 @@ fn create_circle_inner(
     name: Bytes,
     description: Option<Bytes>,
     invite_only: bool,
+    join_deadline: Option<u64>,
 ) -> u32 {
     creator.require_auth();
+    require_not_paused(&env);
+    if join_deadline.is_some_and(|deadline| deadline <= env.ledger().timestamp()) {
+        panic_with_error!(&env, Error::BadParams);
+    }
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
     validation::validate_circle_metadata(&name, &description, &env);
 
@@ -1119,6 +1243,7 @@ fn create_circle_inner(
         invite_only,
         invite_hash: None,
         carried_pot: 0,
+        join_deadline,
     };
     storage::write_circle(&env, id, &circle);
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
@@ -1138,6 +1263,7 @@ fn create_circle_inner(
 /// naming both.
 fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, on_behalf: bool) {
     payer.require_auth();
+    require_not_paused(&env);
     let circle = storage::read_circle(&env, circle_id);
     validation::validate_circle_active(&circle, &env);
     if env.ledger().timestamp() < circle.started_at {
@@ -1184,8 +1310,15 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
 
 fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Option<BytesN<32>>) {
     member.require_auth();
+    require_not_paused(&env);
     let mut circle = storage::read_circle(&env, circle_id);
     validation::validate_circle_open(&circle, &env);
+    if circle
+        .join_deadline
+        .is_some_and(|deadline| env.ledger().timestamp() > deadline)
+    {
+        panic_with_error!(&env, Error::JoinClosed);
+    }
     let mut members = storage::read_members(&env, circle_id);
     validation::validate_not_member(&members, &member, &env);
     validation::validate_not_full(&members, circle.size, &env);
@@ -1280,6 +1413,9 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
 }
 
 mod test;
+
+#[cfg(test)]
+mod test_issues_34_35_36_37;
 
 #[cfg(test)]
 mod test_utils;
