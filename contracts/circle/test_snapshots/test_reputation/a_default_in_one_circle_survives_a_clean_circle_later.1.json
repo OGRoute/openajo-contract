@@ -1478,6 +1478,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
@@ -1697,6 +1703,12 @@
                     "val": {
                       "bool": false
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

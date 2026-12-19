@@ -11,7 +11,7 @@ use soroban_sdk::{testutils::Address as _, Address, Bytes, BytesN};
 
 #[test]
 fn get_member_contributed_reports_current_cycle_and_handles_unknown_ids() {
-    use soroban_sdk::testutils::storage::Temporary as _;
+    use soroban_sdk::testutils::storage::Persistent as _;
 
     let f = setup();
     let [a, b, c] = &f.members;
@@ -34,11 +34,11 @@ fn get_member_contributed_reports_current_cycle_and_handles_unknown_ids() {
 
     let paid_key = crate::storage::DataKey::Paid(id, 0, a.clone());
     let ttl_before = f.env.as_contract(&f.client.address, || {
-        f.env.storage().temporary().get_ttl(&paid_key)
+        f.env.storage().persistent().get_ttl(&paid_key)
     });
     assert!(f.client.get_member_contributed(&id, a));
     let ttl_after = f.env.as_contract(&f.client.address, || {
-        f.env.storage().temporary().get_ttl(&paid_key)
+        f.env.storage().persistent().get_ttl(&paid_key)
     });
     assert_eq!(ttl_after, ttl_before);
     assert!(!f.client.get_member_contributed(&id, b));

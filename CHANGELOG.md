@@ -13,9 +13,23 @@ here without a version bump.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Interface change (storage layout).** `circle`: `Paid` flags moved from
+  temporary to persistent storage, with a TTL derived from the cycle deadline and
+  grace period (#17). Before, a flag could expire before a long cycle settled,
+  slashing a member who had paid and stranding their contribution. `circle` and
+  `reputation` are now `0.4.0`.
+
+### Changed
+
+- Both contracts define their events with `#[contractevent]` instead of the
+  deprecated `Events::publish` (#12). Topics and data are unchanged; the events
+  now also appear in the contract spec.
+
 ### Added
 
-- Reputation 0.3.1 adds configurable recency weights and optional token staking
+- Reputation 0.4.1 adds configurable recency weights and optional token staking
   with proportional slashing. Circle shares the version and keeps its existing
   reputation reader. See the [scoring rules](docs/design/reputation.md).
 

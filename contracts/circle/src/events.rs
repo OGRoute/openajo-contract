@@ -1,81 +1,269 @@
-#![allow(deprecated)]
-//! Event emitters.
+//! Event emitters. Topics are `(symbol "circle", symbol "<action>")` — the shape
+//! the app repo's indexer decodes. Do not change topics or data without
+//! coordinating there.
 //!
-//! Event shapes are the API contract for the app repo's indexer: topics are
-//! `(symbol "circle", symbol "<action>")` and the data is a tuple. Do not
-//! change topics or data tuples without coordinating there.
-//!
-//! soroban-sdk 28 deprecates `Events::publish` in favour of the
-//! `#[contractevent]` macro, which emits a different wire format — the event
-//! name becomes the first topic and the data becomes a struct. Adopting it is a
-//! breaking change for every consumer, so it ships as its own coordinated
-//! change (openajo-contract#12 / openajo-app#22) rather than riding along with
-//! an SDK bump. The deprecated call is deliberate until then.
+//! Each event is a `#[contractevent]` with fixed topics and a `vec` or
+//! `single-value` data format, so field order is the wire order. See
+//! `docs/reference/events.md`; `test_events.rs` pins every shape.
 
-use soroban_sdk::{symbol_short, Address, Env, Symbol, Vec};
+use soroban_sdk::{contractevent, Address, Env, Vec};
+
+#[contractevent(topics = ["circle", "init"], data_format = "vec")]
+pub struct CircleInit {
+    pub admin: Address,
+    pub reputation: Address,
+}
+
+#[contractevent(topics = ["circle", "create"], data_format = "vec")]
+pub struct CircleCreate {
+    pub id: u32,
+    pub creator: Address,
+}
+
+#[contractevent(topics = ["circle", "join"], data_format = "vec")]
+pub struct CircleJoin {
+    pub id: u32,
+    pub member: Address,
+}
+
+#[contractevent(topics = ["circle", "remove"], data_format = "vec")]
+pub struct CircleRemove {
+    pub id: u32,
+    pub member: Address,
+}
+
+#[contractevent(topics = ["circle", "paused"], data_format = "single-value")]
+pub struct CirclePaused {
+    pub paused: bool,
+}
+
+#[contractevent(topics = ["circle", "expire"], data_format = "single-value")]
+pub struct CircleExpire {
+    pub id: u32,
+}
+
+#[contractevent(topics = ["circle", "creator"], data_format = "vec")]
+pub struct CircleCreatorTransferred {
+    pub id: u32,
+    pub from: Address,
+    pub to: Address,
+}
+
+#[contractevent(topics = ["circle", "start"], data_format = "single-value")]
+pub struct CircleStart {
+    pub id: u32,
+}
+
+#[contractevent(topics = ["circle", "contrib"], data_format = "vec")]
+pub struct CircleContrib {
+    pub id: u32,
+    pub member: Address,
+    pub cycle: u32,
+}
+
+#[contractevent(topics = ["circle", "invite"], data_format = "vec")]
+pub struct CircleInvite {
+    pub id: u32,
+    pub creator: Address,
+    pub member: Address,
+}
+
+#[contractevent(topics = ["circle", "contrib_for"], data_format = "vec")]
+pub struct CircleContribFor {
+    pub id: u32,
+    pub payer: Address,
+    pub member: Address,
+    pub cycle: u32,
+}
+
+#[contractevent(topics = ["circle", "prepaid"], data_format = "vec")]
+pub struct CirclePrepaid {
+    pub id: u32,
+    pub member: Address,
+    pub cycles: u32,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "prepaid_refunded"], data_format = "vec")]
+pub struct CirclePrepaidRefunded {
+    pub id: u32,
+    pub member: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "slash"], data_format = "vec")]
+pub struct CircleSlash {
+    pub id: u32,
+    pub member: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "default"], data_format = "vec")]
+pub struct CircleDefaulted {
+    pub id: u32,
+    pub member: Address,
+}
+
+#[contractevent(topics = ["circle", "exited"], data_format = "vec")]
+pub struct CircleExited {
+    pub id: u32,
+    pub member: Address,
+    pub refund: i128,
+}
+
+#[contractevent(topics = ["circle", "payout"], data_format = "vec")]
+pub struct CirclePayout {
+    pub id: u32,
+    pub recipient: Address,
+    pub amount: i128,
+    pub cycle: u32,
+    pub fee: i128,
+}
+
+#[contractevent(topics = ["circle", "swappos"], data_format = "vec")]
+pub struct CircleSwapPos {
+    pub id: u32,
+    pub a: Address,
+    pub b: Address,
+}
+
+#[contractevent(topics = ["circle", "complete"], data_format = "single-value")]
+pub struct CircleComplete {
+    pub id: u32,
+}
+
+#[contractevent(topics = ["circle", "cancel"], data_format = "single-value")]
+pub struct CircleCancel {
+    pub id: u32,
+}
+
+#[contractevent(topics = ["circle", "settle"], data_format = "vec")]
+pub struct CircleSettle {
+    pub id: u32,
+    pub cycle: u32,
+    pub payers: Vec<Address>,
+    pub slashed_total: i128,
+    pub recipient: Option<Address>,
+}
+
+#[contractevent(topics = ["circle", "keeperrew"], data_format = "vec")]
+pub struct CircleKeeperReward {
+    pub id: u32,
+    pub keeper: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "orderset"], data_format = "single-value")]
+pub struct CircleOrderSet {
+    pub id: u32,
+}
+
+#[contractevent(topics = ["circle", "tokallow"], data_format = "vec")]
+pub struct CircleTokenAllowed {
+    pub token: Address,
+    pub allowed: bool,
+}
+
+#[contractevent(topics = ["circle", "allowset"], data_format = "single-value")]
+pub struct CircleAllowlistSet {
+    pub enabled: bool,
+}
+
+#[contractevent(topics = ["circle", "fee_updated"], data_format = "vec")]
+pub struct CircleFeeUpdated {
+    pub fee: i128,
+    pub token: Address,
+    pub fee_recipient: Address,
+}
+
+#[contractevent(topics = ["circle", "circle_cancelled_partial"], data_format = "vec")]
+pub struct CircleCancelPartial {
+    pub id: u32,
+    pub refunded_count: u32,
+    pub total_members: u32,
+}
+
+#[contractevent(topics = ["circle", "cycle_skipped"], data_format = "vec")]
+pub struct CircleCycleSkipped {
+    pub id: u32,
+    pub cycle: u32,
+    pub carried_pot: i128,
+    pub skipped_recipient: Option<Address>,
+}
+
+#[contractevent(topics = ["circle", "feewdraw"], data_format = "vec")]
+pub struct CircleFeesWithdrawn {
+    pub recipient: Address,
+    pub amount: i128,
+}
 
 /// Emitted once when the contract is initialized, with the admin that took
 /// control and the reputation contract it reports to.
 pub fn init(env: &Env, admin: &Address, reputation: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("init")),
-        (admin.clone(), reputation.clone()),
-    );
+    CircleInit {
+        admin: admin.clone(),
+        reputation: reputation.clone(),
+    }
+    .publish(env);
 }
 
 pub fn create(env: &Env, id: u32, creator: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("create")),
-        (id, creator.clone()),
-    );
+    CircleCreate {
+        id,
+        creator: creator.clone(),
+    }
+    .publish(env);
 }
 
 pub fn join(env: &Env, id: u32, member: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("join")),
-        (id, member.clone()),
-    );
+    CircleJoin {
+        id,
+        member: member.clone(),
+    }
+    .publish(env);
 }
 
 /// Emitted when the creator removes a member from an `Open` circle.
 pub fn remove(env: &Env, id: u32, member: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("remove")),
-        (id, member.clone()),
-    );
+    CircleRemove {
+        id,
+        member: member.clone(),
+    }
+    .publish(env);
 }
 
 /// Emitted when the admin pauses or unpauses the contract (#34).
 pub fn paused(env: &Env, paused: bool) {
-    env.events()
-        .publish((symbol_short!("circle"), symbol_short!("paused")), paused);
+    CirclePaused { paused }.publish(env);
 }
 
 /// Emitted when an unfilled circle is expired after its join deadline (#35),
 /// alongside the usual `cancel` events.
 pub fn expire(env: &Env, id: u32) {
-    env.events()
-        .publish((symbol_short!("circle"), symbol_short!("expire")), id);
+    CircleExpire { id }.publish(env);
 }
 
 /// Emitted when the creator role of an `Open` circle moves (#36).
 pub fn creator_transferred(env: &Env, id: u32, from: &Address, to: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("creator")),
-        (id, from.clone(), to.clone()),
-    );
+    CircleCreatorTransferred {
+        id,
+        from: from.clone(),
+        to: to.clone(),
+    }
+    .publish(env);
 }
 
 pub fn start(env: &Env, id: u32) {
-    env.events()
-        .publish((symbol_short!("circle"), symbol_short!("start")), id);
+    CircleStart { id }.publish(env);
 }
 
 pub fn contrib(env: &Env, id: u32, member: &Address, cycle: u32) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("contrib")),
-        (id, member.clone(), cycle),
-    );
+    CircleContrib {
+        id,
+        member: member.clone(),
+        cycle,
+    }
+    .publish(env);
 }
 
 /// Emitted when the creator invites an address to an invite-only circle
@@ -83,10 +271,12 @@ pub fn contrib(env: &Env, id: u32, member: &Address, cycle: u32) {
 /// invited address. Additive: consumers that do not know this topic ignore
 /// it, and the `join` event stays the one that records membership.
 pub fn invite(env: &Env, id: u32, creator: &Address, member: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("invite")),
-        (id, creator.clone(), member.clone()),
-    );
+    CircleInvite {
+        id,
+        creator: creator.clone(),
+        member: member.clone(),
+    }
+    .publish(env);
 }
 
 /// Emitted when a sponsor pays a member's contribution via
@@ -95,81 +285,95 @@ pub fn invite(env: &Env, id: u32, creator: &Address, member: &Address) {
 /// existing indexer consumers keep working unchanged; this event is the
 /// one that names the payer.
 pub fn contrib_for(env: &Env, id: u32, payer: &Address, member: &Address, cycle: u32) {
-    env.events().publish(
-        (symbol_short!("circle"), Symbol::new(env, "contrib_for")),
-        (id, payer.clone(), member.clone(), cycle),
-    );
+    CircleContribFor {
+        id,
+        payer: payer.clone(),
+        member: member.clone(),
+        cycle,
+    }
+    .publish(env);
 }
 
 /// Emitted when a member prepays contributions for several cycles via
 /// `prepay_contribution` (#41), with the number of cycles funded and the
 /// total amount escrowed for them.
 pub fn prepaid(env: &Env, id: u32, member: &Address, cycles: u32, amount: i128) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("prepaid")),
-        (id, member.clone(), cycles, amount),
-    );
+    CirclePrepaid {
+        id,
+        member: member.clone(),
+        cycles,
+        amount,
+    }
+    .publish(env);
 }
 
 /// Emitted when unused prepaid cycles are refunded because a circle
 /// completed before they were consumed (#41), with the amount returned to
 /// the member.
 pub fn prepaid_refunded(env: &Env, id: u32, member: &Address, amount: i128) {
-    env.events().publish(
-        (
-            symbol_short!("circle"),
-            Symbol::new(env, "prepaid_refunded"),
-        ),
-        (id, member.clone(), amount),
-    );
+    CirclePrepaidRefunded {
+        id,
+        member: member.clone(),
+        amount,
+    }
+    .publish(env);
 }
 
 pub fn slash(env: &Env, id: u32, member: &Address, amount: i128) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("slash")),
-        (id, member.clone(), amount),
-    );
+    CircleSlash {
+        id,
+        member: member.clone(),
+        amount,
+    }
+    .publish(env);
 }
 
 pub fn defaulted(env: &Env, id: u32, member: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("default")),
-        (id, member.clone()),
-    );
+    CircleDefaulted {
+        id,
+        member: member.clone(),
+    }
+    .publish(env);
 }
 
 /// Emitted when `settle_cycle` exits a member who reached the circle's
 /// `max_misses`, with the deposit returned to them. Distinct from the
 /// creator's `remove` and from `default`.
 pub fn exited(env: &Env, id: u32, member: &Address, refund: i128) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("exited")),
-        (id, member.clone(), refund),
-    );
+    CircleExited {
+        id,
+        member: member.clone(),
+        refund,
+    }
+    .publish(env);
 }
 
 pub fn payout(env: &Env, id: u32, recipient: &Address, amount: i128, cycle: u32, fee: i128) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("payout")),
-        (id, recipient.clone(), amount, cycle, fee),
-    );
+    CirclePayout {
+        id,
+        recipient: recipient.clone(),
+        amount,
+        cycle,
+        fee,
+    }
+    .publish(env);
 }
 
 pub fn swap_pos(env: &Env, id: u32, a: &Address, b: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("swappos")),
-        (id, a.clone(), b.clone()),
-    );
+    CircleSwapPos {
+        id,
+        a: a.clone(),
+        b: b.clone(),
+    }
+    .publish(env);
 }
 
 pub fn complete(env: &Env, id: u32) {
-    env.events()
-        .publish((symbol_short!("circle"), symbol_short!("complete")), id);
+    CircleComplete { id }.publish(env);
 }
 
 pub fn cancel(env: &Env, id: u32) {
-    env.events()
-        .publish((symbol_short!("circle"), symbol_short!("cancel")), id);
+    CircleCancel { id }.publish(env);
 }
 
 /// Emitted once per settled cycle with a summary: who paid, how much was
@@ -183,49 +387,54 @@ pub fn settle(
     slashed_total: i128,
     recipient: Option<Address>,
 ) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("settle")),
-        (id, cycle, payers.clone(), slashed_total, recipient),
-    );
+    CircleSettle {
+        id,
+        cycle,
+        payers: payers.clone(),
+        slashed_total,
+        recipient,
+    }
+    .publish(env);
 }
 
 pub fn keeper_reward(env: &Env, id: u32, keeper: &Address, amount: i128) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("keeperrew")),
-        (id, keeper.clone(), amount),
-    );
+    CircleKeeperReward {
+        id,
+        keeper: keeper.clone(),
+        amount,
+    }
+    .publish(env);
 }
 
 pub fn order_set(env: &Env, id: u32) {
-    env.events()
-        .publish((symbol_short!("circle"), symbol_short!("orderset")), id);
+    CircleOrderSet { id }.publish(env);
 }
 
 /// Emitted when the admin adds (`allowed = true`) or removes
 /// (`allowed = false`) a token from the allow-list (#260).
 pub fn token_allowed(env: &Env, token: &Address, allowed: bool) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("tokallow")),
-        (token.clone(), allowed),
-    );
+    CircleTokenAllowed {
+        token: token.clone(),
+        allowed,
+    }
+    .publish(env);
 }
 
 /// Emitted when the admin enables or disables allow-list enforcement (#260).
 pub fn allowlist_set(env: &Env, enabled: bool) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("allowset")),
-        enabled,
-    );
+    CircleAllowlistSet { enabled }.publish(env);
 }
 
 /// Emitted when the admin sets the flat per-circle creation fee (#217),
 /// with the fee amount, the token it is charged in, and the recipient it
 /// is forwarded to on each `create_circle`.
 pub fn fee_updated(env: &Env, fee: i128, token: &Address, fee_recipient: &Address) {
-    env.events().publish(
-        (symbol_short!("circle"), Symbol::new(env, "fee_updated")),
-        (fee, token.clone(), fee_recipient.clone()),
-    );
+    CircleFeeUpdated {
+        fee,
+        token: token.clone(),
+        fee_recipient: fee_recipient.clone(),
+    }
+    .publish(env);
 }
 
 /// Emitted when the creator cancels an `Open` (not yet full) circle (#223),
@@ -235,13 +444,12 @@ pub fn fee_updated(env: &Env, fee: i128, token: &Address, fee_recipient: &Addres
 /// is below `size` for every `Open` circle). Lets an indexer reconcile
 /// partial-circle refunds without re-reading member state.
 pub fn cancel_partial(env: &Env, id: u32, refunded_count: u32, total_members: u32) {
-    env.events().publish(
-        (
-            symbol_short!("circle"),
-            Symbol::new(env, "circle_cancelled_partial"),
-        ),
-        (id, refunded_count, total_members),
-    );
+    CircleCancelPartial {
+        id,
+        refunded_count,
+        total_members,
+    }
+    .publish(env);
 }
 
 /// Emitted when the admin skips a cycle with `force_skip_cycle` (#224),
@@ -256,17 +464,21 @@ pub fn cycle_skipped(
     carried_pot: i128,
     skipped_recipient: &Option<Address>,
 ) {
-    env.events().publish(
-        (symbol_short!("circle"), Symbol::new(env, "cycle_skipped")),
-        (id, cycle, carried_pot, skipped_recipient.clone()),
-    );
+    CircleCycleSkipped {
+        id,
+        cycle,
+        carried_pot,
+        skipped_recipient: skipped_recipient.clone(),
+    }
+    .publish(env);
 }
 
 /// Emitted when the admin resets the cumulative fee counter, with the
 /// recipient fees are streamed to and the total that was acknowledged (#261).
 pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
-    env.events().publish(
-        (symbol_short!("circle"), symbol_short!("feewdraw")),
-        (recipient.clone(), amount),
-    );
+    CircleFeesWithdrawn {
+        recipient: recipient.clone(),
+        amount,
+    }
+    .publish(env);
 }

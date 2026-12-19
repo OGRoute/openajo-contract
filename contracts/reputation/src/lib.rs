@@ -252,11 +252,7 @@ impl ReputationContract {
             total,
             env.ledger().timestamp().saturating_add(604_800),
         );
-        token::Client::new(&env, &asset).transfer(
-            &member,
-            &env.current_contract_address(),
-            &amount,
-        );
+        token::Client::new(&env, &asset).transfer(&member, env.current_contract_address(), &amount);
     }
 
     /// Member only: withdraw up to the remaining balance after the lock.
@@ -416,3 +412,6 @@ impl ReputationContract {
 }
 
 mod test;
+
+#[cfg(test)]
+mod test_events;

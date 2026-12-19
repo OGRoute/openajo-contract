@@ -161,11 +161,13 @@ Keys are the variants of `DataKey` in [`src/storage.rs`](src/storage.rs).
 | `Member(id, address)` | persistent | `MemberState` | One member's remaining deposit and status |
 | `OpenCircles(address)` | persistent | `u32` | How many `Open` circles a creator has |
 | `PayoutOrder(id)` | persistent | `Vec<Address>` | Custom payout order, only if one was set |
-| `Paid(id, cycle, address)` | temporary | `bool` | The member paid for that cycle; removed when it settles |
+| `Paid(id, cycle, address)` | persistent | `bool` | The member paid for that cycle; removed when it settles |
 | `Invited(id, address)` | persistent | `bool` | The creator invited this address to the invite-only circle (#38); removed when they join |
 
 Writing a persistent entry extends its lifetime to about 30 days once less than
-about 15 days remain. `Paid` flags are not extended.
+about 15 days remain. A `Paid` flag instead lives until its cycle deadline plus
+grace plus about 30 days (capped at the network maximum), derived from
+`period_secs`.
 
 ## Events
 
@@ -202,9 +204,6 @@ The contract is unaudited and deployed to testnet only. See
 - **Deposits do not cover everything a member could owe.** This is deliberate;
   see [Deposits, slashing & default](../../docs/design/deposits-and-default.md).
   After a default, later pots are smaller.
-- **`Paid` flags can expire before a long cycle settles.** The member then
-  counts as unpaid and can be slashed
-  ([#17](https://github.com/OGRoute/openajo-contract/issues/17)).
 - **`size` has no upper limit.** Settlement reads every member several times, so
   a very large circle could exceed the network's resource limits
   ([#231](https://github.com/OGRoute/openajo-contract/issues/231)).

@@ -671,6 +671,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
@@ -1111,7 +1117,7 @@
                   }
                 ]
               },
-              "durability": "temporary",
+              "durability": "persistent",
               "val": {
                 "bool": true
               }
@@ -1119,7 +1125,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 15
+        "live_until": 519120
       },
       {
         "entry": {
