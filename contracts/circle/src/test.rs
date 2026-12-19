@@ -483,8 +483,10 @@ fn non_creator_cancel_panics() {
     f.client.cancel(&id, b);
 }
 
+// A sole creator may leave, which cancels the circle (#37). With anyone else
+// in it the creator still cannot walk out.
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn creator_leave_panics() {
     let f = setup();
     let a = &f.members[0];
@@ -501,6 +503,7 @@ fn creator_leave_panics() {
         &false,
         &0u32,
     );
+    f.client.join(&id, &f.members[1]);
     f.client.leave(&id, a);
 }
 

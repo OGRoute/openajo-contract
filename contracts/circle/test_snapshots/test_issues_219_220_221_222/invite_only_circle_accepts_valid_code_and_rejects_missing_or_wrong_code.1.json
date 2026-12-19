@@ -166,6 +166,12 @@
                     },
                     {
                       "key": {
+                        "symbol": "join_deadline"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "max_defaults"
                       },
                       "val": "void"
@@ -646,6 +652,12 @@
                     "val": {
                       "bool": true
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

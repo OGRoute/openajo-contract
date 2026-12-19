@@ -32,6 +32,23 @@ pub struct CircleRemove {
     pub member: Address,
 }
 
+#[contractevent(topics = ["circle", "paused"], data_format = "single-value")]
+pub struct CirclePaused {
+    pub paused: bool,
+}
+
+#[contractevent(topics = ["circle", "expire"], data_format = "single-value")]
+pub struct CircleExpire {
+    pub id: u32,
+}
+
+#[contractevent(topics = ["circle", "creator"], data_format = "vec")]
+pub struct CircleCreatorTransferred {
+    pub id: u32,
+    pub from: Address,
+    pub to: Address,
+}
+
 #[contractevent(topics = ["circle", "start"], data_format = "single-value")]
 pub struct CircleStart {
     pub id: u32,
@@ -211,6 +228,27 @@ pub fn remove(env: &Env, id: u32, member: &Address) {
     CircleRemove {
         id,
         member: member.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the admin pauses or unpauses the contract (#34).
+pub fn paused(env: &Env, paused: bool) {
+    CirclePaused { paused }.publish(env);
+}
+
+/// Emitted when an unfilled circle is expired after its join deadline (#35),
+/// alongside the usual `cancel` events.
+pub fn expire(env: &Env, id: u32) {
+    CircleExpire { id }.publish(env);
+}
+
+/// Emitted when the creator role of an `Open` circle moves (#36).
+pub fn creator_transferred(env: &Env, id: u32, from: &Address, to: &Address) {
+    CircleCreatorTransferred {
+        id,
+        from: from.clone(),
+        to: to.clone(),
     }
     .publish(env);
 }

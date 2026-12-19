@@ -207,6 +207,7 @@ fn create_max_misses_circle(f: &Fixture, max_misses: u32) -> u32 {
             name: soroban_sdk::Bytes::new(&f.env),
             description: None,
             invite_only: false,
+            join_deadline: None,
         },
     );
     f.client.join(&id, b);

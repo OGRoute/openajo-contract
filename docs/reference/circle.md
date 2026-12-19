@@ -17,6 +17,18 @@ it twice reverts with `AlreadyInitialized`.
 Deploy wiring calls this immediately after deployment — see
 [Deploy to testnet](../building/deploy.md).
 
+### `set_paused(paused: bool)` and `is_paused() -> bool` (#34)
+
+Admin-only emergency stop for new funds. While paused, `create_circle*`,
+`join`, `join_circle`, `contribute`, `contribute_for` and
+`prepay_contribution` revert with `Paused`. `leave`, `remove_member`,
+`cancel`, `expire`, `settle_cycle` and `settle_if_due` are never blocked, so
+members can always get out and due cycles still settle. Emits `paused`.
+
+> ⚠️ **A pause does not stop the clock.** A cycle whose deadline (plus grace)
+> passes while paused settles as usual, and members who could not contribute are
+> slashed. Unpause before the affected deadlines, or tell members what to expect.
+
 ## Creating and joining
 
 ### `create_circle(creator, params: CircleParams) -> u32`
@@ -84,7 +96,8 @@ auth. **Activates the circle automatically** when it reaches `size`.
 
 Reverts: `NotFound`, `BadStatus` (not `Open`), `AlreadyMember`, `CircleFull`,
 `NotInvited`/`Unauthorized` (invite-only circle, see above), `TooManyDefaults`
-(`max_defaults` gate, #39), `ScoreTooLow` (`min_score` gate).
+(`max_defaults` gate, #39), `ScoreTooLow` (`min_score` gate), `Paused` (#34),
+`JoinClosed` (the circle's `join_deadline` has passed, #35).
 
 ### `invite(circle_id, creator, member)`
 
@@ -123,10 +136,33 @@ while it is Open. Requires `creator` auth.
 
 ### `leave(circle_id, member)`
 
-A non-creator member leaves an `Open` circle and is refunded in full. Requires
-`member` auth.
+A member leaves an `Open` circle and is refunded in full. Requires `member`
+auth. The creator may leave only when they are the sole member, which cancels
+the circle exactly as `cancel` does (#37).
 
-Reverts: `NotMember`, `IsCreator` (the creator cancels instead), `BadStatus`.
+Reverts: `NotMember`, `IsCreator` (a creator with other members must `cancel`
+or `transfer_creator` first), `BadStatus`.
+
+### `transfer_creator(circle_id, creator, new_creator)` (#36)
+
+Hands the creator role of an `Open` circle to another member. Requires auth from
+**both** addresses. Join order, and so payout order, does not change; the old
+creator becomes an ordinary member and may `leave`. The circle moves from the old
+creator's open-circle count to the new one's. Emits `creator`.
+
+Reverts: `NotCreator`, `BadStatus`, `NotMember`, `BadParams` (already the
+creator), `OpenCircleCapExceeded` (the new creator is at the cap).
+
+### `expire(circle_id)` (#35)
+
+Set `CircleParams.join_deadline` (a future ledger timestamp) to bound how long a
+circle waits to fill. Joins are accepted up to and including that second. After
+it, **anyone** may call `expire`, which refunds every member's deposit and marks
+the circle `Cancelled`, so deposits are not stranded by an absent creator. Emits
+`expire` followed by the usual cancel events.
+
+Reverts: `NotFound`, `BadStatus` (not `Open`, or no deadline), `NotDue` (the
+deadline has not passed).
 
 ### `remove_member(circle_id, creator, member)`
 

@@ -60,4 +60,11 @@ pub enum Error {
     /// `join` attempted by an address whose recorded defaults exceed the
     /// circle's optional `max_defaults` gate (#39).
     TooManyDefaults = 25,
+    /// Raised by the `create_circle*` functions, `join`, `join_circle`,
+    /// `contribute`, `contribute_for` and `prepay_contribution` while the admin
+    /// has the contract paused (#34).
+    Paused = 26,
+    /// Raised by `join` and `join_circle` after the circle's `join_deadline`
+    /// has passed; the circle can only be left, cancelled or expired (#35).
+    JoinClosed = 27,
 }

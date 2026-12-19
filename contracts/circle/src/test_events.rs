@@ -50,6 +50,11 @@ fn every_circle_event_keeps_its_topics_and_data() {
         events::remove(e, 7, &a)
     });
     check(e, &id, "start", 7u32, || events::start(e, 7));
+    check(e, &id, "paused", true, || events::paused(e, true));
+    check(e, &id, "expire", 7u32, || events::expire(e, 7));
+    check(e, &id, "creator", (7u32, a.clone(), b.clone()), || {
+        events::creator_transferred(e, 7, &a, &b)
+    });
     check(e, &id, "contrib", (7u32, a.clone(), 2u32), || {
         events::contrib(e, 7, &a, 2)
     });

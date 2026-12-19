@@ -29,6 +29,8 @@ map against these numbers.
 | 23 | `Unauthorized` | `join_circle` used a missing or incorrect invite code for an invite-only circle |
 | 24 | `NotInvited` | `join` by an address the creator has not invited, on an invite-only circle with no invite code set (#38) |
 | 25 | `TooManyDefaults` | `join` by an address whose recorded defaults exceed the circle's `max_defaults` gate (#39) |
+| 26 | `Paused` | Creating, joining, contributing or prepaying while the admin has the contract paused (#34) |
+| 27 | `JoinClosed` | `join` after the circle's `join_deadline` (#35) |
 
 ## `reputation`
 
