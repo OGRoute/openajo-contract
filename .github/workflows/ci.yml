@@ -33,7 +33,9 @@ jobs:
       # Raised again for the #38-#41 features (invite allow-list,
       # max_defaults gate, contribute_for, prepay): circle 57174.
       CIRCLE_WASM_BUDGET: "65536"
-      REPUTATION_WASM_BUDGET: "11776"
+      # Weighted outcomes and token staking (#351, #352) measured 16162
+      # bytes with stellar contract build. Keep about 15% headroom.
+      REPUTATION_WASM_BUDGET: "18688"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
