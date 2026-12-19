@@ -16,4 +16,9 @@ pub enum Error {
     BatchTooLarge = 5,
     /// Raised by `set_reporter` when `reporter` is a plain account instead of a contract.
     NotContractAddress = 6,
+    InvalidDecay = 7,
+    InvalidAmount = 8,
+    StakingDisabled = 9,
+    StakeConfigured = 10,
+    StakeLocked = 11,
 }
