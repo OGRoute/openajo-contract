@@ -899,3 +899,57 @@ fn set_record_ttl_requires_admin_auth() {
     assert_eq!(auths.len(), 1);
     assert_eq!(auths[0].0, admin);
 }
+
+#[test]
+fn decay_weights_new_reports_and_corrections_reset_history() {
+    let (env, rep, admin) = setup();
+    let member = Address::generate(&env);
+    let reporter = Address::generate(&env);
+    rep.set_reporter(&admin, &reporter, &true);
+    rep.report_default(&reporter, &member, &1);
+    assert_eq!(rep.decay(), 10_000);
+    rep.set_decay(&5_000);
+    rep.report_completion(&reporter, &member, &2);
+    assert_eq!(rep.score(&member), 6666);
+    rep.report_default(&reporter, &member, &3);
+    assert_eq!(rep.get_score(&member), 28);
+    rep.correct(&member, &3, &1, &Bytes::new(&env));
+    assert_eq!(rep.score(&member), 7500);
+    assert!(rep.try_set_decay(&10_001).is_err());
+}
+
+#[test]
+fn stake_is_locked_slashed_and_returned_to_member() {
+    let (env, rep, admin) = setup();
+    let member = Address::generate(&env);
+    let reporter = Address::generate(&env);
+    let treasury = Address::generate(&env);
+    rep.set_reporter(&admin, &reporter, &true);
+    let asset = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let token = soroban_sdk::token::Client::new(&env, &asset);
+    soroban_sdk::token::StellarAssetClient::new(&env, &asset).mint(&member, &200);
+    assert!(rep.try_stake(&member, &100).is_err());
+    rep.configure_staking(&asset, &treasury, &10);
+    assert!(rep.try_configure_staking(&asset, &treasury, &10).is_err());
+    assert!(rep.try_stake(&member, &0).is_err());
+    rep.stake(&member, &100);
+    assert_eq!(token.balance(&member), 100);
+    assert_eq!(token.balance(&rep.address), 100);
+    assert_eq!(rep.get_score(&member), 10);
+    assert!(rep.try_unstake(&member, &1).is_err());
+    rep.report_default(&reporter, &member, &1);
+    assert_eq!(token.balance(&treasury), 10);
+    assert_eq!(token.balance(&rep.address), 90);
+    let (_, amount, unlock) = rep.reputation_view(&member);
+    assert_eq!(amount, 90);
+    assert_eq!(rep.get_score(&member), 9);
+    env.ledger().set_timestamp(unlock);
+    assert!(rep.try_unstake(&member, &91).is_err());
+    rep.unstake(&member, &90);
+    assert_eq!(token.balance(&member), 190);
+    assert_eq!(token.balance(&rep.address), 0);
+    assert_eq!(rep.reputation_view(&member).1, 0);
+    assert_eq!(rep.get_score(&member), 0);
+}

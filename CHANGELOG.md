@@ -15,6 +15,10 @@ here without a version bump.
 
 ### Added
 
+- Reputation 0.3.1 adds configurable recency weights and optional token staking
+  with proportional slashing. Circle shares the version and keeps its existing
+  reputation reader. See the [scoring rules](docs/design/reputation.md).
+
 - **Interface change (0.3.0).** `circle`: admin emergency pause (#34).
   `set_paused`/`is_paused`; creating, joining, contributing and prepaying revert
   with the new `Paused (26)`. Leaving, cancelling, expiring and settling are
