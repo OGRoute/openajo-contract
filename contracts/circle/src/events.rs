@@ -91,6 +91,20 @@ pub struct CirclePrepaidRefunded {
     pub amount: i128,
 }
 
+/// A deposit or contribution returned to `member` (#26). Emitted once per
+/// refund transfer: for each deposit returned by `cancel`, for each deposit
+/// returned when a circle completes, and for the payer refunds in
+/// `settle_cycle`'s all-defaulted branch. Additive — the existing `cancel`,
+/// `cancel_partial`, `complete` and `settle` events are unchanged, so indexers
+/// that do not know this topic keep working; new ones can show refunds and
+/// reconcile balances per transfer.
+#[contractevent(topics = ["circle", "refund"], data_format = "vec")]
+pub struct CircleRefund {
+    pub id: u32,
+    pub member: Address,
+    pub amount: i128,
+}
+
 #[contractevent(topics = ["circle", "slash"], data_format = "vec")]
 pub struct CircleSlash {
     pub id: u32,
@@ -312,6 +326,17 @@ pub fn prepaid(env: &Env, id: u32, member: &Address, cycles: u32, amount: i128) 
 /// the member.
 pub fn prepaid_refunded(env: &Env, id: u32, member: &Address, amount: i128) {
     CirclePrepaidRefunded {
+        id,
+        member: member.clone(),
+        amount,
+    }
+    .publish(env);
+}
+
+/// Emit a `refund` event (#26) for a single deposit/contribution returned to
+/// `member`.
+pub fn refund(env: &Env, id: u32, member: &Address, amount: i128) {
+    CircleRefund {
         id,
         member: member.clone(),
         amount,

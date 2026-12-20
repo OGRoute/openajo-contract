@@ -305,6 +305,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                     }
                     if amount > 0 {
                         tok.transfer(&this, &p, &amount);
+                        crate::events::refund(&env, circle_id, &p, amount);
                     }
                 }
             } else {
@@ -367,9 +368,11 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
             let mut st = crate::storage::read_member(&env, circle_id, &m);
             if st.is_active() {
                 if st.deposit_remaining > 0 {
-                    tok.transfer(&this, &m, &st.deposit_remaining);
+                    let amount = st.deposit_remaining;
+                    tok.transfer(&this, &m, &amount);
                     st.deposit_remaining = 0;
                     crate::storage::write_member(&env, circle_id, &m, &st);
+                    crate::events::refund(&env, circle_id, &m, amount);
                 }
                 rep.report_completion(&this, &m, &(circle_id as u64));
             }
@@ -514,9 +517,11 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
             let mut st = crate::storage::read_member(&env, circle_id, &m);
             if st.is_active() {
                 if st.deposit_remaining > 0 {
-                    tok.transfer(&this, &m, &st.deposit_remaining);
+                    let amount = st.deposit_remaining;
+                    tok.transfer(&this, &m, &amount);
                     st.deposit_remaining = 0;
                     crate::storage::write_member(&env, circle_id, &m, &st);
+                    crate::events::refund(&env, circle_id, &m, amount);
                 }
                 rep.report_completion(&this, &m, &(circle_id as u64));
             }

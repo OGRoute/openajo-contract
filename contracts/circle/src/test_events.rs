@@ -78,6 +78,9 @@ fn every_circle_event_keeps_its_topics_and_data() {
         (7u32, a.clone(), 200i128),
         || events::prepaid_refunded(e, 7, &a, 200),
     );
+    check(e, &id, "refund", (7u32, a.clone(), 150i128), || {
+        events::refund(e, 7, &a, 150)
+    });
     check(e, &id, "slash", (7u32, a.clone(), 100i128), || {
         events::slash(e, 7, &a, 100)
     });
