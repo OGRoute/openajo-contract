@@ -50,7 +50,7 @@ jobs:
           DEPLOYMENTS_DIR: ${{ runner.temp }}/preview
         run: ./scripts/deploy.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deploy-preview
           path: ${{ runner.temp }}/preview/testnet.json
