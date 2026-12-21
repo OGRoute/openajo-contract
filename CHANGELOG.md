@@ -13,6 +13,11 @@ here without a version bump.
 
 ## [Unreleased]
 
+### Added
+
+- CI: a testnet deploy preview per PR (#337), a daily `cargo audit` that opens an issue per new advisory (#338), and a WASM size delta comment (#339).
+- Tests running the circle against both a Stellar Asset Contract and a custom token, and `docs/reference/tokens.md` with the token requirements (#340). No contract change.
+
 ### Fixed
 
 - **Interface change (storage layout).** `circle`: `Paid` flags moved from
