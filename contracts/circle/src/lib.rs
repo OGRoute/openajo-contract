@@ -1443,3 +1443,6 @@ mod test_issues_219_220_221_222;
 
 #[cfg(test)]
 mod test_issues_38_39_40_41;
+
+#[cfg(test)]
+mod test_token_auth;
