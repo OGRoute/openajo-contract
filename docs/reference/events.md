@@ -35,6 +35,7 @@ Topic namespace: `circle`.
 | `init` | `(admin: Address, reputation: Address)` | The contract is initialized |
 | `create` | `(id: u32, creator: Address)` | A circle is created |
 | `join` | `(id: u32, member: Address)` | A member joins |
+| `leave` | `(id: u32, member: Address)` | A member leaves an open circle and takes the deposit back. A sole creator leaving cancels the circle instead and emits `cancel` |
 | `remove` | `(id: u32, member: Address)` | The creator removes a member from an open circle |
 | `start` | `id: u32` | The circle activates (fills to `size`) |
 | `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes (also emitted for the credited member of a `contribute_for`) |

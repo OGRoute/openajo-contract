@@ -1463,8 +1463,7 @@ fn cycle_deadline_advances_by_period_after_each_settlement() {
     assert_eq!(f.client.get_circle(&id).current_cycle, 2);
     assert_eq!(f.client.cycle_deadline(&id), start + 3 * PERIOD);
 
-    // Final cycle completes the circle; current_cycle stays on the last
-    // index, so the view keeps reporting the last cycle's deadline.
+    // Final cycle completes the circle, so no cycle is running any more.
     for m in f.members.iter() {
         f.client.contribute(&id, m);
     }
@@ -1472,7 +1471,7 @@ fn cycle_deadline_advances_by_period_after_each_settlement() {
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.status, CircleStatus::Completed);
     assert_eq!(circle.current_cycle, 2);
-    assert_eq!(f.client.cycle_deadline(&id), start + 3 * PERIOD);
+    assert_eq!(f.client.cycle_deadline(&id), 0);
 }
 
 // ---- Concurrent circles ---------------------------------------------------

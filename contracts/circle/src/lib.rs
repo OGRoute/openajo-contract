@@ -344,6 +344,7 @@ impl CircleContract {
         description: Option<Bytes>,
     ) {
         creator.require_auth();
+        extend_instance(&env);
         let mut circle = storage::read_circle(&env, circle_id);
         validation::validate_is_creator(&circle, &creator, &env);
         validation::validate_circle_open(&circle, &env);
@@ -356,6 +357,7 @@ impl CircleContract {
     /// Creator only, while Open: set or rotate an invite-only circle's code hash.
     pub fn set_invite_code(env: Env, circle_id: u32, creator: Address, hash: BytesN<32>) {
         creator.require_auth();
+        extend_instance(&env);
         let mut circle = storage::read_circle(&env, circle_id);
         validation::validate_is_creator(&circle, &creator, &env);
         validation::validate_circle_open(&circle, &env);
@@ -378,6 +380,7 @@ impl CircleContract {
     /// is already in the circle (the creator included — they are member 0).
     pub fn invite(env: Env, circle_id: u32, creator: Address, member: Address) {
         creator.require_auth();
+        extend_instance(&env);
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_is_creator(&circle, &creator, &env);
         validation::validate_circle_open(&circle, &env);
@@ -403,6 +406,7 @@ impl CircleContract {
     /// `transfer_creator` first.
     pub fn leave(env: Env, circle_id: u32, member: Address) {
         member.require_auth();
+        extend_instance(&env);
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_circle_open(&circle, &env);
         let mut members = storage::read_members(&env, circle_id);
@@ -428,7 +432,8 @@ impl CircleContract {
         storage::write_members(&env, circle_id, &members);
         env.storage()
             .persistent()
-            .remove(&DataKey::Member(circle_id, member));
+            .remove(&DataKey::Member(circle_id, member.clone()));
+        events::leave(&env, circle_id, &member);
     }
 
     /// Creator only, while Open: remove a member and refund their deposit.
@@ -436,6 +441,7 @@ impl CircleContract {
     /// unchanged. The creator cannot be removed; they cancel instead.
     pub fn remove_member(env: Env, circle_id: u32, creator: Address, member: Address) {
         creator.require_auth();
+        extend_instance(&env);
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_is_creator(&circle, &creator, &env);
         validation::validate_circle_open(&circle, &env);
@@ -465,6 +471,7 @@ impl CircleContract {
     /// Creator only, while Open: cancel and refund every member's deposit.
     pub fn cancel(env: Env, circle_id: u32, creator: Address) {
         creator.require_auth();
+        extend_instance(&env);
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_is_creator(&circle, &creator, &env);
         validation::validate_circle_open(&circle, &env);
@@ -479,6 +486,7 @@ impl CircleContract {
     /// Panics `BadStatus` unless the circle is `Open` and has a deadline, and
     /// `NotDue` while `timestamp <= join_deadline`.
     pub fn expire(env: Env, circle_id: u32) {
+        extend_instance(&env);
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_circle_open(&circle, &env);
         let deadline = match circle.join_deadline {
@@ -603,6 +611,7 @@ impl CircleContract {
     /// funds. Emits a `prepaid` event with the cycles funded and amount.
     pub fn prepay_contribution(env: Env, circle_id: u32, member: Address, cycles: u32) {
         member.require_auth();
+        extend_instance(&env);
         require_not_paused(&env);
         let circle = storage::read_circle(&env, circle_id);
         validation::validate_circle_active(&circle, &env);
@@ -855,8 +864,16 @@ impl CircleContract {
         storage::read_member(&env, circle_id, &member)
     }
 
+    /// Anyone: unix time by which the current cycle must settle, or `0` when
+    /// the circle is not `Active` (`Open`, `Completed` or `Cancelled`), since
+    /// none of those has a cycle running.
     pub fn cycle_deadline(env: Env, circle_id: u32) -> u64 {
         let circle = storage::read_circle(&env, circle_id);
+        // Only an `Active` circle has a running cycle. An `Open` one has
+        // `started_at == 0`, so the sum below would be a date in 1970.
+        if circle.status != CircleStatus::Active {
+            return 0;
+        }
         circle.started_at + (circle.current_cycle as u64 + 1) * circle.period_secs
     }
 
@@ -1263,6 +1280,7 @@ fn create_circle_inner(
 fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, on_behalf: bool) {
     payer.require_auth();
     require_not_paused(&env);
+    extend_instance(&env);
     let circle = storage::read_circle(&env, circle_id);
     validation::validate_circle_active(&circle, &env);
     if env.ledger().timestamp() < circle.started_at {
@@ -1270,6 +1288,8 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
     }
     let state = storage::read_member(&env, circle_id, &member);
     validation::validate_active_member(&state, &env);
+    storage::bump_circle(&env, circle_id, &circle);
+    storage::bump_member(&env, circle_id, &member, &circle);
     let paid = storage::is_paid_or_prepaid(&env, circle_id, circle.current_cycle, &member, &state);
     validation::validate_not_paid(paid, &env);
     token::Client::new(&env, &circle.token).transfer(
@@ -1309,6 +1329,7 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
 fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Option<BytesN<32>>) {
     member.require_auth();
     require_not_paused(&env);
+    extend_instance(&env);
     let mut circle = storage::read_circle(&env, circle_id);
     validation::validate_circle_open(&circle, &env);
     if circle
@@ -1408,6 +1429,11 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
         }
     }
     storage::write_circle(&env, circle_id, &circle);
+    // The first cycle starts now: members who never contribute must still be
+    // live when it settles.
+    if circle.status == CircleStatus::Active {
+        storage::bump_cycle(&env, circle_id, &circle, &members);
+    }
 }
 
 mod test;
@@ -1429,6 +1455,9 @@ mod test_cost;
 mod test_views;
 
 mod test_events;
+
+#[cfg(test)]
+mod test_issues_22_23_24_25;
 
 mod test_paid_ttl;
 

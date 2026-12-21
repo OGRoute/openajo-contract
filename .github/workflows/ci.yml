@@ -32,7 +32,10 @@ jobs:
       # 15 % headroom so a real regression still fails the step.
       # Raised again for the #38-#41 features (invite allow-list,
       # max_defaults gate, contribute_for, prepay): circle 57174.
-      CIRCLE_WASM_BUDGET: "65536"
+      # Raised again for #22-#25 (TTL extension on every state-changing call,
+      # cycle-length TTL for circle entries, the `leave` event): circle 66353,
+      # up from 65400, which left 136 bytes of headroom. 68 KiB keeps about 5 %.
+      CIRCLE_WASM_BUDGET: "69632"
       # Weighted outcomes and token staking (#351, #352) measured 16162
       # bytes with stellar contract build. Keep about 15% headroom.
       REPUTATION_WASM_BUDGET: "18688"
