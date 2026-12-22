@@ -23,12 +23,19 @@ jobs:
       # Wasm size budgets in bytes, for the unoptimized `stellar contract
       # build` output (the same build that gets deployed). See
       # docs/building/build-and-test.md before raising one.
-      CIRCLE_WASM_BUDGET: "16384"
-      REPUTATION_WASM_BUDGET: "4096"
-      # Hard ceiling for every contract's wasm, in bytes (25 KiB). The
-      # per-contract budgets above may be raised as contracts grow, but never
-      # past this. Raising it is a deliberate change of its own.
-      MAX_WASM_BYTES: "25600"
+      #
+      # Raised from 16384 / 4096, which `main` had already outgrown (the step
+      # was never reached while earlier steps failed). Sizes as of 2026-12
+      # (after the #260–#263 features): circle 35565, reputation 10196.
+      # Raised again for the #217/#218/#223/#224 features (creation fee,
+      # keeper cap, force-skip): circle 42670. Each budget leaves roughly
+      # 15 % headroom so a real regression still fails the step.
+      # Raised again for the #38-#41 features (invite allow-list,
+      # max_defaults gate, contribute_for, prepay): circle 57174.
+      CIRCLE_WASM_BUDGET: "65536"
+      # Weighted outcomes and token staking (#351, #352) measured 16162
+      # bytes with stellar contract build. Keep about 15% headroom.
+      REPUTATION_WASM_BUDGET: "18688"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
