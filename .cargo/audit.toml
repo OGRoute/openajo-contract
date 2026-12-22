@@ -17,6 +17,17 @@ ignore = [
   # math used in tests, not the wasm the contracts ship. Remove this once
   # soroban-sdk ships an elliptic-curve/crypto-bigint 0.7 line.
   "RUSTSEC-2026-0387",
+  # RUSTSEC-2026-0620 — curve25519-dalek < 5.1.0: scalar multiplication bug in
+  # the AVX-512 backend. Pulled in only transitively: soroban-sdk 28 ->
+  # soroban-env-host -> ed25519-dalek 2 -> curve25519-dalek 4.1.3. The fix is
+  # only in curve25519-dalek 5.x, which needs ed25519-dalek 3; every
+  # soroban-env-host release (through 30.0.1) still requires ed25519-dalek ^2,
+  # so no lockfile bump can reach it. In 4.1.3 the AVX-512 backend is compiled
+  # only on a nightly toolchain (`cfg(all(curve25519_dalek_backend = "simd",
+  # nightly))`), and only into the host-side test environment; the wasm the
+  # contracts ship does not contain it. Remove this once soroban-env-host moves
+  # to ed25519-dalek 3 / curve25519-dalek 5.
+  "RUSTSEC-2026-0620",
 ]
 
 # Unmaintained-crate warnings (derivative, paste — both pulled in by

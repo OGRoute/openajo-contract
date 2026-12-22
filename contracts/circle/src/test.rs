@@ -4,7 +4,7 @@ use crate::{
     errors::Error,
     settlement::apply_fees,
     types::{CircleStatus, MemberState},
-    CircleContract, CircleContractClient, MIN_PERIOD_SECS,
+    CircleContract, CircleContractClient, MAX_KEEPER_REWARD_BPS, MIN_PERIOD_SECS,
 };
 use soroban_sdk::{
     symbol_short,
@@ -484,8 +484,10 @@ fn non_creator_cancel_panics() {
     f.client.cancel(&id, b);
 }
 
+// A sole creator may leave, which cancels the circle (#37). With anyone else
+// in it the creator still cannot walk out.
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn creator_leave_panics() {
     let f = setup();
     let a = &f.members[0];
@@ -502,6 +504,7 @@ fn creator_leave_panics() {
         &false,
         &0u32,
     );
+    f.client.join(&id, &f.members[1]);
     f.client.leave(&id, a);
 }
 
@@ -719,7 +722,7 @@ fn create_circle_with_params_uses_bundle_and_defaults() {
     let a = &f.members[0];
     let id = f
         .client
-        .create_circle_with_params(a, &params(&f.token.address, 3));
+        .create_circle_with_params(a, &params(&f.env, &f.token.address, 3));
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.contribution, CONTRIB);
     assert_eq!(circle.deposit, DEPOSIT);
@@ -2480,6 +2483,9 @@ fn member_state(deposit_remaining: i128, received: bool, defaulted: bool) -> Mem
         deposit_remaining,
         received,
         defaulted,
+        misses: 0,
+        exited: false,
+        prepaid_cycles: 0,
     }
 }
 
@@ -2581,7 +2587,11 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(
         f.client.get_member(&id, c),
-        member_state(DEPOSIT - CONTRIB, false, false)
+        // c missed cycle 0.
+        MemberState {
+            misses: 1,
+            ..member_state(DEPOSIT - CONTRIB, false, false)
+        }
     );
 
     // Settle cycle 1 early, everyone paid: b receives.
@@ -2601,7 +2611,11 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(
         f.client.get_member(&id, c),
-        member_state(DEPOSIT - CONTRIB, false, false)
+        // c missed cycle 0.
+        MemberState {
+            misses: 1,
+            ..member_state(DEPOSIT - CONTRIB, false, false)
+        }
     );
 
     // Complete: c receives the last pot, deposits are returned, the cycle
@@ -2624,7 +2638,14 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(f.client.get_members(&id), all);
     for m in f.members.iter() {
-        assert_eq!(f.client.get_member(&id, m), member_state(0, true, false));
+        let misses = u32::from(m == c);
+        assert_eq!(
+            f.client.get_member(&id, m),
+            MemberState {
+                misses,
+                ..member_state(0, true, false)
+            }
+        );
     }
     assert_eq!(f.token.balance(&f.client.address), 0);
 }
@@ -2755,10 +2776,10 @@ fn create_circle_extends_persistent_ttl() {
         &0u32,
     );
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Members(id),
-        crate::types::DataKey::Member(id, a.clone()),
-        crate::types::DataKey::OpenCircles(a.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Members(id),
+        crate::storage::DataKey::Member(id, a.clone()),
+        crate::storage::DataKey::OpenCircles(a.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2790,9 +2811,9 @@ fn join_extends_persistent_ttl() {
     );
     f.client.join(&id, b);
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Members(id),
-        crate::types::DataKey::Member(id, b.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Members(id),
+        crate::storage::DataKey::Member(id, b.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2821,7 +2842,7 @@ fn leave_extends_persistent_ttl() {
     );
     f.client.join(&id, b);
     f.client.leave(&id, b);
-    let key = crate::types::DataKey::Members(id);
+    let key = crate::storage::DataKey::Members(id);
     let ttl = f.env.as_contract(&f.client.address, || {
         f.env.storage().persistent().get_ttl(&key)
     });
@@ -2849,10 +2870,10 @@ fn cancel_extends_persistent_ttl() {
     f.client.join(&id, b);
     f.client.cancel(&id, a);
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Member(id, a.clone()),
-        crate::types::DataKey::Member(id, b.clone()),
-        crate::types::DataKey::OpenCircles(a.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Member(id, a.clone()),
+        crate::storage::DataKey::Member(id, b.clone()),
+        crate::storage::DataKey::OpenCircles(a.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2871,13 +2892,13 @@ fn settle_cycle_extends_persistent_ttl() {
     }
     f.client.settle_cycle(&id, &f.members[0]);
     for m in f.members.iter() {
-        let key = crate::types::DataKey::Member(id, m.clone());
+        let key = crate::storage::DataKey::Member(id, m.clone());
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
         });
         assert!(ttl >= 518_400, "settle_cycle did not extend persistent TTL");
     }
-    let key = crate::types::DataKey::Circle(id);
+    let key = crate::storage::DataKey::Circle(id);
     let ttl = f.env.as_contract(&f.client.address, || {
         f.env.storage().persistent().get_ttl(&key)
     });
@@ -2899,14 +2920,14 @@ fn paid_flags_removed_after_settlement() {
     f.client.settle_cycle(&id, &f.members[0]);
 
     // After settlement the Paid flags for cycle 0 must be absent from
-    // temporary storage.  `as_contract` runs the closure in the circle
-    // contract's storage context so we can inspect its temporary keys.
-    use crate::types::DataKey;
+    // persistent storage.  `as_contract` runs the closure in the circle
+    // contract's storage context so we can inspect its persistent keys.
+    use crate::storage::DataKey;
     for m in [a, b, c] {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
                 .storage()
-                .temporary()
+                .persistent()
                 .has(&DataKey::Paid(id, 0, m.clone()))
         });
         assert!(
@@ -2928,13 +2949,13 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
 
-    use crate::types::DataKey;
+    use crate::storage::DataKey;
     // Flags for the two payers must be gone.
     for m in [a, b] {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
                 .storage()
-                .temporary()
+                .persistent()
                 .has(&DataKey::Paid(id, 0, m.clone()))
         });
         assert!(
@@ -2946,7 +2967,7 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     let c_absent = f.env.as_contract(&f.client.address, || {
         !f.env
             .storage()
-            .temporary()
+            .persistent()
             .has(&DataKey::Paid(id, 0, c.clone()))
     });
     assert!(c_absent);
@@ -3598,7 +3619,8 @@ fn keeper_receives_reward_from_slashes_not_from_contributions() {
 
 #[test]
 fn keeper_reward_is_zero_when_no_slashes_occur() {
-    const KEEPER_BPS: u32 = 1_000; // 10 %
+    // 5 % — the maximum `keeper_reward_bps` the cap (#218) allows.
+    const KEEPER_BPS: u32 = 500;
     let f = setup();
     let [a, b, c] = &f.members;
     let keeper = Address::generate(&f.env); // unfunded: starts at 0
@@ -3904,19 +3926,20 @@ fn settlement_pays_fee_and_keeper_reward_together() {
         &0,
         &false,
         &false,
-        &1_000,
+        &MAX_KEEPER_REWARD_BPS,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
 
-    // c misses: pot 300, of which 100 slashed. Keeper 10, fee 29, a gets 261.
+    // c misses: pot 300, of which 100 slashed. Keeper 5 (5% of the 100
+    // slashed), fee 29 (10% of the remaining 295, rounded down), a gets 266.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &keeper);
-    assert_eq!(f.token.balance(&keeper), 10);
+    assert_eq!(f.token.balance(&keeper), 5);
     assert_eq!(f.token.balance(&fee_recipient), 29);
-    assert_eq!(f.token.balance(a), 1_000 - DEPOSIT - CONTRIB + 261);
+    assert_eq!(f.token.balance(a), 1_000 - DEPOSIT - CONTRIB + 266);
     // Only the untouched deposits stay in escrow: 150 + 150 + 50.
     assert_eq!(f.token.balance(&f.client.address), 350);
 }

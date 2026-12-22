@@ -179,6 +179,9 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: DEPOSIT,
             received: false,
             defaulted: false,
+            misses: 0,
+            exited: false,
+            prepaid_cycles: 0,
         }
     );
     assert_eq!(f.client.get_circle(&circle_b).slashed_total, 0);
@@ -199,6 +202,10 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: 0,
             received: false,
             defaulted: true,
+            // Missed cycles 0 and 1.
+            misses: 2,
+            exited: false,
+            prepaid_cycles: 0,
         }
     );
     assert_eq!(f.rep.get_reputation(c).defaulted, 1);
@@ -215,6 +222,9 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: DEPOSIT,
             received: false,
             defaulted: false,
+            misses: 0,
+            exited: false,
+            prepaid_cycles: 0,
         }
     );
 
@@ -235,6 +245,9 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
                 deposit_remaining: 0,
                 received: true,
                 defaulted: false,
+                misses: 0,
+                exited: false,
+                prepaid_cycles: 0,
             }
         );
     }

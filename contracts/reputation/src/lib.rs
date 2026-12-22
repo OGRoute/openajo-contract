@@ -17,7 +17,7 @@ mod types;
 
 use errors::Error;
 use soroban_sdk::{
-    contract, contractimpl, panic_with_error, Address, Bytes, Env, Executable, String, Vec,
+    contract, contractimpl, panic_with_error, token, Address, Bytes, Env, Executable, String, Vec,
 };
 use ttl_helpers::{extend_instance, extend_persistent, extend_persistent_long};
 use types::{DataKey, Reputation, ReputationV1};
@@ -25,8 +25,12 @@ use types::{DataKey, Reputation, ReputationV1};
 /// Maximum number of members accepted by `get_reputations`.
 const MAX_BATCH: u32 = 50;
 
-/// Basis points in a whole (100 %): the score of a member with no defaults.
+/// Basis points in a whole (100 %): the divisor for every basis-point value
+/// here, the full history retention and the best possible score.
 pub const BPS_DENOMINATOR: u32 = 10_000;
+
+/// `BPS_DENOMINATOR` widened once for the `u64` weight arithmetic.
+const BPS: u64 = BPS_DENOMINATOR as u64;
 
 #[contract]
 pub struct ReputationContract;
@@ -68,11 +72,40 @@ impl ReputationContract {
         events::reporter_set(&env, &reporter, allowed);
     }
 
+    /// Admin only: set the TTL (in ledgers) applied to reputation records when
+    /// they are written and whenever a read refreshes them.
+    ///
+    /// Before this is set, records use the default long TTL window
+    /// ([`LONG_TTL_EXTEND`](ttl_helpers::LONG_TTL_EXTEND), ~175 days). A smaller
+    /// value lets history expire sooner; `u32::MAX` keeps records as long as
+    /// the network allows (it clamps to the maximum entry TTL). The value
+    /// applies only to records written or read after this call.
+    pub fn set_record_ttl(env: Env, record_ttl_ledgers: u32) {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        admin.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::RecordTtl, &record_ttl_ledgers);
+        extend_instance(&env);
+        events::record_ttl_set(&env, record_ttl_ledgers);
+    }
+
+    /// Anyone: the configured record TTL in ledgers, or `None` when records use
+    /// the default long TTL window.
+    pub fn get_record_ttl(env: Env) -> Option<u32> {
+        env.storage().instance().get(&DataKey::RecordTtl)
+    }
+
     /// Authorized reporters only: record a cleanly completed circle.
     /// `context` is the reporting circle's id (0 when a reporter has none).
     pub fn report_completion(env: Env, reporter: Address, member: Address, context: u64) {
         Self::authorize_reporter(&env, &reporter);
         let mut rep = Self::get_reputation(env.clone(), member.clone());
+        Self::weight(&env, &member, &rep, true);
         rep.completed += 1;
         rep.last_completed_at = Some(env.ledger().timestamp());
         Self::write_rep(&env, &member, &rep);
@@ -84,9 +117,11 @@ impl ReputationContract {
     pub fn report_default(env: Env, reporter: Address, member: Address, context: u64) {
         Self::authorize_reporter(&env, &reporter);
         let mut rep = Self::get_reputation(env.clone(), member.clone());
+        Self::weight(&env, &member, &rep, false);
         rep.defaulted += 1;
         rep.last_defaulted_at = Some(env.ledger().timestamp());
         Self::write_rep(&env, &member, &rep);
+        Self::slash(&env, &member);
         events::defaulted(&env, &member, context);
     }
 
@@ -109,21 +144,181 @@ impl ReputationContract {
             last_completed_at: before.last_completed_at,
             last_defaulted_at: before.last_defaulted_at,
         };
+        env.storage()
+            .persistent()
+            .remove(&DataKey::Weighted(member.clone()));
         Self::write_rep(&env, &member, &after);
         events::correction(&env, &member, &before, &after, &reason_hash);
     }
 
-    /// Anyone: a member's normalized reputation score in basis points (0–10 000).
-    ///
-    /// Returns `completed * BPS_DENOMINATOR / (completed + defaulted)`.
-    /// Returns 0 for a member with no history.
-    pub fn score(env: Env, member: Address) -> u32 {
-        let rep = Self::get_reputation(env, member);
-        let total = (rep.completed as u64) + (rep.defaulted as u64);
-        if total == 0 {
-            return 0;
+    /// Admin: retain this many basis points of earlier outcomes per report.
+    /// A missing setting preserves the original equal-weight calculation.
+    pub fn set_decay(env: Env, retained_bps: u32) {
+        Self::get_admin(env.clone()).require_auth();
+        if retained_bps > BPS_DENOMINATOR {
+            panic_with_error!(&env, Error::InvalidDecay);
         }
-        ((rep.completed as u64) * BPS_DENOMINATOR as u64 / total) as u32
+        env.storage().instance().set(&DataKey::Decay, &retained_bps);
+        extend_instance(&env);
+    }
+
+    /// Anyone: current history retention in basis points.
+    pub fn decay(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::Decay)
+            .unwrap_or(BPS_DENOMINATOR)
+    }
+
+    fn weights(env: &Env, member: &Address, rep: &Reputation) -> (u64, u64) {
+        let key = DataKey::Weighted(member.clone());
+        if let Some(pair) = env.storage().persistent().get(&key) {
+            Self::extend_record(env, &key);
+            pair
+        } else {
+            (
+                u64::from(rep.completed) * BPS,
+                u64::from(rep.defaulted) * BPS,
+            )
+        }
+    }
+
+    fn weight(env: &Env, member: &Address, rep: &Reputation, good: bool) {
+        let factor = u64::from(Self::decay(env.clone()));
+        let key = DataKey::Weighted(member.clone());
+        if factor == BPS && !env.storage().persistent().has(&key) {
+            return;
+        }
+        let (yes, no) = Self::weights(env, member, rep);
+        let pair = (
+            yes * factor / BPS + u64::from(good) * BPS,
+            no * factor / BPS + u64::from(!good) * BPS,
+        );
+        env.storage().persistent().set(&key, &pair);
+        Self::extend_record(env, &key);
+    }
+
+    /// Admin: permanently choose the trusted token, slash recipient and
+    /// number of smallest units per percentage point.
+    pub fn configure_staking(env: Env, asset: Address, treasury: Address, unit: i128) {
+        Self::get_admin(env.clone()).require_auth();
+        if unit <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        if env.storage().instance().has(&DataKey::StakeConfig) {
+            panic_with_error!(&env, Error::StakeConfigured);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::StakeConfig, &(asset, treasury, unit));
+        extend_instance(&env);
+    }
+
+    fn config(env: &Env) -> (Address, Address, i128) {
+        env.storage()
+            .instance()
+            .get(&DataKey::StakeConfig)
+            .unwrap_or_else(|| panic_with_error!(env, Error::StakingDisabled))
+    }
+
+    fn position(env: &Env, member: &Address) -> (i128, u64) {
+        let key = DataKey::Stake(member.clone());
+        if let Some(value) = env.storage().persistent().get(&key) {
+            extend_persistent_long(env, &key);
+            value
+        } else {
+            (0, 0)
+        }
+    }
+
+    fn save_stake(env: &Env, member: &Address, amount: i128, unlock: u64) {
+        let key = DataKey::Stake(member.clone());
+        if amount == 0 {
+            env.storage().persistent().remove(&key);
+        } else {
+            env.storage().persistent().set(&key, &(amount, unlock));
+            extend_persistent_long(env, &key);
+        }
+        extend_instance(env);
+    }
+
+    /// Member only: deposit tokens and restart the seven-day lock.
+    pub fn stake(env: Env, member: Address, amount: i128) {
+        member.require_auth();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        let (asset, _, _) = Self::config(&env);
+        let total = Self::position(&env, &member)
+            .0
+            .checked_add(amount)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidAmount));
+        Self::save_stake(
+            &env,
+            &member,
+            total,
+            env.ledger().timestamp().saturating_add(604_800),
+        );
+        token::Client::new(&env, &asset).transfer(&member, env.current_contract_address(), &amount);
+    }
+
+    /// Member only: withdraw up to the remaining balance after the lock.
+    pub fn unstake(env: Env, member: Address, amount: i128) {
+        member.require_auth();
+        let (balance, unlock) = Self::position(&env, &member);
+        if amount <= 0 || amount > balance {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+        if env.ledger().timestamp() < unlock {
+            panic_with_error!(&env, Error::StakeLocked);
+        }
+        let (asset, _, _) = Self::config(&env);
+        Self::save_stake(&env, &member, balance - amount, unlock);
+        token::Client::new(&env, &asset).transfer(
+            &env.current_contract_address(),
+            &member,
+            &amount,
+        );
+    }
+
+    fn slash(env: &Env, member: &Address) {
+        let (balance, unlock) = Self::position(env, member);
+        if balance == 0 {
+            return;
+        }
+        let (asset, treasury, _) = Self::config(env);
+        let penalty = 1 + (balance - 1) / 10;
+        Self::save_stake(env, member, balance - penalty, unlock);
+        token::Client::new(env, &asset).transfer(
+            &env.current_contract_address(),
+            &treasury,
+            &penalty,
+        );
+    }
+
+    /// Anyone: history, stake in smallest units, and Unix unlock timestamp.
+    /// The existing get_reputation ABI remains unchanged for circle clients.
+    pub fn reputation_view(env: Env, member: Address) -> (Reputation, i128, u64) {
+        let (balance, unlock) = Self::position(&env, &member);
+        (Self::get_reputation(env, member), balance, unlock)
+    }
+
+    /// Anyone: weighted success rate plus at most 1,000 stake basis points.
+    pub fn score(env: Env, member: Address) -> u32 {
+        let (rep, balance, _) = Self::reputation_view(env.clone(), member.clone());
+        let (yes, no) = Self::weights(&env, &member, &rep);
+        let base = (yes * BPS).checked_div(yes + no).unwrap_or(0) as u32;
+        let boost = if balance > 0 {
+            (balance / Self::config(&env).2).min(10) as u32 * 100
+        } else {
+            0
+        };
+        (base + boost).min(BPS_DENOMINATOR)
+    }
+
+    /// Anyone: circle join score in whole percentage points, rounded down.
+    pub fn get_score(env: Env, member: Address) -> u32 {
+        Self::score(env, member) / 100
     }
 
     /// Anyone: a member's cross-circle history; zeroes if unknown.
@@ -138,7 +333,7 @@ impl ReputationContract {
     pub fn get_reputation(env: Env, member: Address) -> Reputation {
         let v2_key = DataKey::RepV2(member.clone());
         if let Some(rep) = env.storage().persistent().get::<_, Reputation>(&v2_key) {
-            extend_persistent_long(&env, &v2_key);
+            Self::extend_record(&env, &v2_key);
             return rep;
         }
         // Migrate from v1 if present.
@@ -146,7 +341,7 @@ impl ReputationContract {
         if let Some(v1) = env.storage().persistent().get::<_, ReputationV1>(&v1_key) {
             let rep: Reputation = v1.into();
             env.storage().persistent().set(&v2_key, &rep);
-            extend_persistent_long(&env, &v2_key);
+            Self::extend_record(&env, &v2_key);
             // Leave the v1 entry in place so an in-flight restore still works;
             // it will expire naturally when its TTL is not refreshed.
             return rep;
@@ -203,7 +398,18 @@ impl ReputationContract {
     fn write_rep(env: &Env, member: &Address, rep: &Reputation) {
         let key = DataKey::RepV2(member.clone());
         env.storage().persistent().set(&key, rep);
-        extend_persistent_long(env, &key);
+        Self::extend_record(env, &key);
+    }
+
+    /// Extend a record's persistent TTL, honouring the admin-configured
+    /// [`DataKey::RecordTtl`] when set (#262) and otherwise falling back to the
+    /// default long TTL window. `extend_ttl` only ever lengthens a TTL, so a
+    /// configured value shorter than the entry's current TTL is a no-op.
+    fn extend_record(env: &Env, key: &DataKey) {
+        match env.storage().instance().get::<_, u32>(&DataKey::RecordTtl) {
+            Some(ttl) => env.storage().persistent().extend_ttl(key, ttl, ttl),
+            None => extend_persistent_long(env, key),
+        }
     }
 
     /// Returns the CARGO_PKG_VERSION of this build as a string.
@@ -213,3 +419,6 @@ impl ReputationContract {
 }
 
 mod test;
+
+#[cfg(test)]
+mod test_events;
