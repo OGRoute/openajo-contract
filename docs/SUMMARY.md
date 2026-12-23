@@ -18,6 +18,7 @@
 ## 📜 Contract reference
 
 * [circle](reference/circle.md)
+* [Token requirements](reference/tokens.md)
 * [reputation](reference/reputation.md)
 * [Errors](reference/errors.md)
 * [Events](reference/events.md)
