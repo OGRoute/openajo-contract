@@ -161,6 +161,37 @@ pub struct CircleParams {
     pub join_deadline: Option<u64>,
 }
 
+/// Where an anchor deposit stands (#341).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AnchorDepositStatus {
+    /// Opened by the anchor and waiting for the fiat side to complete.
+    Pending,
+    /// The anchor confirmed it and the member was credited.
+    Confirmed,
+    /// The timeout passed without a confirmation; it can no longer be confirmed.
+    Expired,
+}
+
+/// A contribution an anchor has promised to fund once a member's fiat deposit
+/// (SEP-24 or SEP-31) completes off-chain (#341). The contract holds no funds
+/// for it while it is pending: the tokens are pulled from the anchor on
+/// confirmation, so a deposit that times out needs no refund.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AnchorDeposit {
+    pub anchor: Address,
+    pub circle_id: u32,
+    /// The member the contribution will be credited to.
+    pub member: Address,
+    /// The circle's contribution when the deposit was opened.
+    pub amount: i128,
+    pub opened_at: u64,
+    /// The last second the anchor may confirm (inclusive).
+    pub expires_at: u64,
+    pub status: AnchorDepositStatus,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberState {

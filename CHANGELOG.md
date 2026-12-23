@@ -17,9 +17,25 @@ here without a version bump.
 
 - CI: a testnet deploy preview per PR (#337), a daily `cargo audit` that opens an issue per new advisory (#338), and a WASM size delta comment (#339).
 - Tests running the circle against both a Stellar Asset Contract and a custom token, and `docs/reference/tokens.md` with the token requirements (#340). No contract change.
+- CI runs on stable and nightly Rust; only nightly may fail (#246).
+- `scripts/check-public-docs.sh` fails when a `pub fn` in a crate's `lib.rs`
+  has no doc comment (#245). The five undocumented `circle` views are now documented.
 
 ### Fixed
 
+- **Interface change (error codes).** `circle`: new error `Overflow` (code 28), for
+  `prepay_contribution` when `contribution * cycles` does not fit, and for a
+  circle whose `size * period_secs` overflows a timestamp, which `create_circle*`
+  now refuses up front. Both used to be raw arithmetic panics with no error code
+  (#344). Existing codes are unchanged, so this is a patch-level addition:
+  `circle` and `reputation` move to 0.4.2 together.
+- Failures are structured and say where (#344). Every error is raised through
+  `errors::fail`, which logs the function, circle and address involved before
+  failing with the same error code as before; the log is compiled out of the
+  release build. The three `unwrap()`s in production code are gone, and a test fails
+  if an `unwrap`, `expect`, `panic!` or bare `panic_with_error!` returns. New
+  `release-with-logs` build profile; see
+  [Diagnosing a failed call](docs/building/build-and-test.md#diagnosing-a-failed-call).
 - **Interface change (storage layout).** `circle`: `Paid` flags moved from
   temporary to persistent storage, with a TTL derived from the cycle deadline and
   grace period (#17). Before, a flag could expire before a long cycle settled,
@@ -28,12 +44,39 @@ here without a version bump.
 
 ### Changed
 
+- `circle`: the protocol fee and keeper reward split is a pure, unit-tested
+  function, `settlement::apply_fees` (#247). Amounts are unchanged.
+- `circle`, `reputation`: the basis-point divisor is the public constant
+  `BPS_DENOMINATOR` instead of `10_000` literals (#248).
 - Both contracts define their events with `#[contractevent]` instead of the
   deprecated `Events::publish` (#12). Topics and data are unchanged; the events
   now also appear in the contract spec.
 
 ### Added
 
+- **Interface change (new functions, errors, events and storage).** `circle`: anchor deposits
+  for fiat on-ramps through SEP-24/SEP-31 anchors (#341): `set_anchor`, `is_anchor`,
+  `open_anchor_deposit`, `confirm_anchor_deposit`, `expire_anchor_deposit` and
+  `get_anchor_deposit`. The admin allows anchors; an anchor opens a pending deposit
+  with a timeout, and confirming it pulls one contribution from the anchor and credits
+  the member. Nothing is held while pending, so a timeout needs no refund. New errors
+  31 to 36 and events `anchor_set`, `anchor_open`, `anchor_conf`, `anchor_exp`. See
+  [Anchor deposits](docs/design/anchor-deposits.md).
+- **Interface change (new function, errors and event).** `circle`: `receive_transfer`
+  and the view `expected_contribution` (#342). `receive_transfer` is the call a wallet,
+  router or token wrapper makes instead of a bare `transfer`: it pulls exactly one
+  `contribution` of the circle's token from the sender, credits the named member
+  (default: the sender), and emits `contrib` plus a new `received` event. SEP-41
+  tokens never call a recipient, so the contract performs the transfer rather than
+  trusting a claim that one happened, and rejects the wrong token (`WrongToken`, 29)
+  or amount (`WrongAmount`, 30). Bare transfers to the circle are still not observed.
+- `circle` and `reputation`: every error now has a stable code lookup
+  (`Error::from_code`, `Error::code`) and a human-readable `Error::message`, with
+  `Error::ALL` listing the variants (#343). Tests fail if two errors share a code,
+  a variant is missing from `ALL`, or `docs/reference/errors.md` stops matching the
+  enums. No code changed, so no version bump. The error reference is now complete
+  (it listed 20 of 27 `circle` codes and 4 of 11 `reputation` codes) and says that the two
+  contracts number their errors independently.
 - Reputation 0.4.1 adds configurable recency weights and optional token staking
   with proportional slashing. Circle shares the version and keeps its existing
   reputation reader. See the [scoring rules](docs/design/reputation.md).

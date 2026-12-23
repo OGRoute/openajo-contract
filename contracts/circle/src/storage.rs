@@ -1,9 +1,9 @@
 //! Storage keys and helpers for the circle contract.
 
-use soroban_sdk::{contracttype, panic_with_error, Address, Env, Vec};
+use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
 use ttl_helpers::{extend_persistent, TTL_EXTEND};
 
-use crate::errors::Error;
+use crate::errors::{fail, Error};
 use crate::types::{Circle, GlobalConfig, MemberState};
 
 #[contracttype]
@@ -45,6 +45,11 @@ pub enum DataKey {
     /// bool: set while the admin has paused new funds entering (#34).
     /// Instance storage.
     Paused,
+    /// bool marker: this address is an anchor the admin trusts to open and
+    /// confirm deposits (#341) — persistent storage.
+    Anchor(Address),
+    /// AnchorDeposit by the anchor's own reference (#341) — persistent storage.
+    AnchorDeposit(BytesN<32>),
 }
 
 /// Read the global config from instance storage.
@@ -52,7 +57,7 @@ pub fn read_config(env: &Env) -> GlobalConfig {
     env.storage()
         .instance()
         .get(&DataKey::Config)
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized))
+        .unwrap_or_else(|| fail(env, Error::NotInitialized, "read_config", None, None))
 }
 
 /// Read a circle from persistent storage.
@@ -60,7 +65,7 @@ pub fn read_circle(env: &Env, id: u32) -> Circle {
     env.storage()
         .persistent()
         .get(&DataKey::Circle(id))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotFound))
+        .unwrap_or_else(|| fail(env, Error::NotFound, "read_circle", Some(id), None))
 }
 
 /// Write a circle to persistent storage and extend its TTL.
@@ -75,7 +80,7 @@ pub fn read_members(env: &Env, id: u32) -> Vec<Address> {
     env.storage()
         .persistent()
         .get(&DataKey::Members(id))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotFound))
+        .unwrap_or_else(|| fail(env, Error::NotFound, "read_members", Some(id), None))
 }
 
 /// Write the member list for a circle and extend its TTL.
@@ -90,7 +95,7 @@ pub fn read_member(env: &Env, id: u32, member: &Address) -> MemberState {
     env.storage()
         .persistent()
         .get(&DataKey::Member(id, member.clone()))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotMember))
+        .unwrap_or_else(|| fail(env, Error::NotMember, "read_member", Some(id), Some(member)))
 }
 
 /// Write a member's state and extend its TTL.

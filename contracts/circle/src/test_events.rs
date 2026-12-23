@@ -68,6 +68,38 @@ fn every_circle_event_keeps_its_topics_and_data() {
         (7u32, a.clone(), b.clone(), 2u32),
         || events::contrib_for(e, 7, &a, &b, 2),
     );
+    check(
+        e,
+        &id,
+        "received",
+        (7u32, a.clone(), b.clone(), a.clone(), 100i128),
+        || events::received(e, 7, &a, &b, &a, 100),
+    );
+    let r = soroban_sdk::BytesN::from_array(e, &[9u8; 32]);
+    check(e, &id, "anchor_set", (a.clone(), true), || {
+        events::anchor_set(e, &a, true)
+    });
+    check(
+        e,
+        &id,
+        "anchor_open",
+        (7u32, a.clone(), b.clone(), r.clone(), 1_700_000_600u64),
+        || events::anchor_open(e, 7, &a, &b, &r, 1_700_000_600),
+    );
+    check(
+        e,
+        &id,
+        "anchor_conf",
+        (7u32, a.clone(), b.clone(), r.clone(), 100i128),
+        || events::anchor_confirmed(e, 7, &a, &b, &r, 100),
+    );
+    check(
+        e,
+        &id,
+        "anchor_exp",
+        (7u32, a.clone(), b.clone(), r.clone()),
+        || events::anchor_expired(e, 7, &a, &b, &r),
+    );
     check(e, &id, "prepaid", (7u32, a.clone(), 3u32, 300i128), || {
         events::prepaid(e, 7, &a, 3, 300)
     });

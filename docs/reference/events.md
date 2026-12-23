@@ -40,6 +40,11 @@ Topic namespace: `circle`.
 | `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes (also emitted for the credited member of a `contribute_for`) |
 | `invite` | `(id: u32, creator: Address, member: Address)` | The creator invites an address to an invite-only circle (#38) |
 | `contrib_for` | `(id: u32, payer: Address, member: Address, cycle: u32)` | A sponsor paid a member's contribution via `contribute_for` (#40) |
+| `anchor_set` | `(anchor: Address, allowed: bool)` | The admin allowed or removed an anchor (#341) |
+| `anchor_open` | `(id: u32, anchor: Address, member: Address, deposit_ref: BytesN<32>, expires_at: u64)` | An anchor opened a pending deposit for a member (#341) |
+| `anchor_conf` | `(id: u32, anchor: Address, member: Address, deposit_ref: BytesN<32>, amount: i128)` | The anchor confirmed a deposit and the member was credited; `contrib` and `contrib_for` are emitted too (#341) |
+| `anchor_exp` | `(id: u32, anchor: Address, member: Address, deposit_ref: BytesN<32>)` | A pending deposit passed its timeout and was expired (#341) |
+| `received` | `(id: u32, token: Address, from: Address, member: Address, amount: i128)` | `receive_transfer` matched an incoming transfer to a circle and credited it; `contrib` is emitted too (#342) |
 | `prepaid` | `(id: u32, member: Address, cycles: u32, amount: i128)` | A member prepaid contributions for `cycles` cycles, escrowing `amount` (#41) |
 | `prepaid_refunded` | `(id: u32, member: Address, amount: i128)` | Unused prepaid cycles were refunded because the circle completed early (#41) |
 | `slash` | `(id: u32, member: Address, amount: i128)` | A deposit is slashed to cover a miss |

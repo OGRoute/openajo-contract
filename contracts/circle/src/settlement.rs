@@ -3,12 +3,49 @@
 use core::cmp::min;
 
 use soroban_sdk::token;
-use soroban_sdk::{panic_with_error, vec, Address, Env, Vec};
+use soroban_sdk::{vec, Address, Env, Vec};
 
-use crate::errors::Error;
+use crate::errors::{fail, Error};
 use crate::storage::DataKey;
 use crate::types::{Circle, CircleStatus, GlobalConfig, MemberState};
-use crate::ReputationClient;
+use crate::{ReputationClient, BPS_DENOMINATOR};
+
+/// Split a settled cycle's `pot` into `(protocol_fee, keeper_reward,
+/// recipient_amount)`. The three always add up to `pot`.
+///
+/// `slashed` is the part of `pot` that came from slashed deposits. The keeper
+/// reward is a share of that part only, never of members' contributions. The
+/// protocol fee is taken from what is left after the keeper reward. Both round
+/// down, so any remainder stays with the recipient.
+pub(crate) fn apply_fees(
+    pot: i128,
+    slashed: i128,
+    fee_bps: u32,
+    keeper_bps: u32,
+) -> (i128, i128, i128) {
+    let keeper_reward = slashed * keeper_bps as i128 / BPS_DENOMINATOR as i128;
+    let after_keeper = pot - keeper_reward;
+    let protocol_fee = after_keeper * fee_bps as i128 / BPS_DENOMINATOR as i128;
+    (protocol_fee, keeper_reward, after_keeper - protocol_fee)
+}
+
+/// When `cycle` of `circle` ends: `started_at + (cycle + 1) * period_secs`,
+/// checked. A period large enough to overflow `u64` fails with
+/// `Error::Overflow` instead of an unstructured arithmetic panic.
+pub fn cycle_deadline(env: &Env, circle_id: u32, circle: &Circle, cycle: u32) -> u64 {
+    (u64::from(cycle) + 1)
+        .checked_mul(circle.period_secs)
+        .and_then(|span| circle.started_at.checked_add(span))
+        .unwrap_or_else(|| {
+            fail(
+                env,
+                Error::Overflow,
+                "cycle_deadline",
+                Some(circle_id),
+                None,
+            )
+        })
+}
 
 /// Whether the current cycle of an `Active` circle may be settled now: every
 /// active member has paid, or the cycle deadline plus the circle's grace
@@ -16,7 +53,7 @@ use crate::ReputationClient;
 /// `settle_if_due` apply.
 pub fn cycle_is_due(env: &Env, circle_id: u32, circle: &Circle) -> bool {
     let cycle = circle.current_cycle;
-    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+    let deadline = cycle_deadline(env, circle_id, circle, cycle);
     // Missed contributions get the configured grace period before they can
     // be slashed.
     if env.ledger().timestamp() > deadline.saturating_add(circle.grace_secs) {
@@ -105,10 +142,16 @@ fn refund_prepaid(
 pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let circle = crate::storage::read_circle(&env, circle_id);
     if circle.status != CircleStatus::Active {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "settle_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     if !cycle_is_due(&env, circle_id, &circle) {
-        panic_with_error!(&env, Error::NotDue);
+        fail(&env, Error::NotDue, "settle_cycle", Some(circle_id), None);
     }
     settle_due_cycle(env, circle_id, circle, keeper);
 }
@@ -139,7 +182,13 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // all entry points of this contract.
     let guard_key = DataKey::Settling(circle_id);
     if env.storage().instance().has(&guard_key) {
-        panic_with_error!(&env, Error::Reentrant);
+        fail(
+            &env,
+            Error::Reentrant,
+            "settle_due_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     env.storage().instance().set(&guard_key, &true);
 
@@ -174,7 +223,15 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         cached_states.push_back(st);
     }
     for (idx, m) in (0_u32..).zip(members.iter()) {
-        let mut st = cached_states.get(idx).unwrap();
+        let mut st = cached_states.get(idx).unwrap_or_else(|| {
+            fail(
+                &env,
+                Error::NotMember,
+                "settle_due_cycle",
+                Some(circle_id),
+                Some(&m),
+            )
+        });
         if !st.is_active() {
             continue;
         }
@@ -231,10 +288,9 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         crate::storage::remove_paid(&env, circle_id, cycle, &p);
     }
 
-    // 2) Compute keeper reward from this cycle's slashes only — never from
-    //    contributions. The reward is deducted from the pot before payout.
+    // 2) This cycle's slashes: the only part of the pot the keeper reward may
+    //    come from (see `apply_fees`).
     let slash_this_cycle = circle.slashed_total - old_slashed_total;
-    let keeper_reward = (slash_this_cycle * circle.keeper_reward_bps as i128) / 10_000;
 
     // 3) Find the first recipient in payout order: custom order if set,
     //    otherwise join order (the members list). The protocol fee is
@@ -252,18 +308,17 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     let settle_recipient = recipient.clone();
     match recipient {
         Some(r) => {
+            let (fee, keeper_reward, payout_pot) = apply_fees(
+                pot,
+                slash_this_cycle,
+                config.fee_bps,
+                circle.keeper_reward_bps,
+            );
             // Pay keeper from slash proceeds (never from contributions).
             if keeper_reward > 0 {
                 tok.transfer(&this, &keeper, &keeper_reward);
                 crate::events::keeper_reward(&env, circle_id, &keeper, keeper_reward);
             }
-            // Deduct protocol fee from the net pot after keeper.
-            let fee = if config.fee_bps > 0 {
-                (pot - keeper_reward) * config.fee_bps as i128 / 10_000
-            } else {
-                0
-            };
-            let payout_pot = pot - keeper_reward - fee;
             if fee > 0 {
                 tok.transfer(&this, &config.fee_recipient, &fee);
                 // #261: accumulate the cumulative protocol fee counter.
@@ -429,13 +484,25 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
 
     let mut circle = crate::storage::read_circle(&env, circle_id);
     if circle.status != CircleStatus::Active {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "force_skip_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     let now = env.ledger().timestamp();
     let cycle = circle.current_cycle;
-    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+    let deadline = cycle_deadline(&env, circle_id, &circle, cycle);
     if now >= deadline {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "force_skip_cycle",
+            Some(circle_id),
+            None,
+        );
     }
 
     let members = crate::storage::read_members(&env, circle_id);
