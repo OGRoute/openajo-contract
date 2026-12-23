@@ -4,7 +4,7 @@ use soroban_sdk::{contracttype, panic_with_error, Address, Env, Vec};
 use ttl_helpers::{extend_persistent, TTL_EXTEND};
 
 use crate::errors::Error;
-use crate::types::{Circle, GlobalConfig, MemberState};
+use crate::types::{Circle, GlobalConfig, MemberState, PenaltyEscalation};
 
 #[contracttype]
 #[derive(Clone)]
@@ -45,6 +45,10 @@ pub enum DataKey {
     /// bool: set while the admin has paused new funds entering (#34).
     /// Instance storage.
     Paused,
+    /// Penalty escalation schedule by circle — persistent storage.
+    PenaltyEscalation(u32),
+    /// Consecutive missed contributions by member and circle — persistent storage.
+    DefaultStreak(u32, Address),
 }
 
 /// Read the global config from instance storage.
@@ -190,4 +194,37 @@ pub fn write_payout_order(env: &Env, id: u32, order: &Vec<Address>) {
     let key = DataKey::PayoutOrder(id);
     env.storage().persistent().set(&key, order);
     extend_persistent(env, &key);
+}
+
+/// Read a circle's optional penalty escalation schedule.
+pub fn read_penalty_escalation(env: &Env, id: u32) -> Option<PenaltyEscalation> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::PenaltyEscalation(id))
+}
+
+/// Write a circle's penalty escalation schedule and extend its TTL.
+pub fn write_penalty_escalation(env: &Env, id: u32, schedule: &PenaltyEscalation) {
+    let key = DataKey::PenaltyEscalation(id);
+    env.storage().persistent().set(&key, schedule);
+    extend_persistent(env, &key);
+}
+
+/// Read the consecutive missed-contribution count for a member.
+pub fn read_default_streak(env: &Env, id: u32, member: &Address) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::DefaultStreak(id, member.clone()))
+        .unwrap_or(0)
+}
+
+/// Store a non-zero missed-contribution streak and extend its TTL.
+pub fn write_default_streak(env: &Env, id: u32, member: &Address, streak: u32) {
+    let key = DataKey::DefaultStreak(id, member.clone());
+    if streak == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &streak);
+        extend_persistent(env, &key);
+    }
 }

@@ -10,6 +10,15 @@ pub enum PayoutSchedule {
     Custom(u64),
 }
 
+/// Slash fraction applied to successive missed contributions.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PenaltyEscalation {
+    pub base_bps: u32,
+    pub step_bps: u32,
+    pub cap_bps: u32,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub struct GlobalConfig {

@@ -89,7 +89,8 @@ use soroban_sdk::{
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
 use types::{
-    Circle, CircleParams, CircleStatus, GlobalConfig, MemberState, PayoutSchedule, ReputationRecord,
+    Circle, CircleParams, CircleStatus, GlobalConfig, MemberState, PayoutSchedule,
+    PenaltyEscalation, ReputationRecord,
 };
 
 /// Maximum number of circles returned by `get_circles` per call.
@@ -324,6 +325,32 @@ impl CircleContract {
             PayoutSchedule::Custom(period_secs) => period_secs,
         };
         create_circle_from_params(env, creator, params)
+    }
+
+    /// Creator only: create a circle with a configurable escalating slash
+    /// fraction for consecutive missed contributions.
+    pub fn create_circle_with_escalation(
+        env: Env,
+        creator: Address,
+        params: CircleParams,
+        schedule: PenaltyEscalation,
+    ) -> u32 {
+        if schedule.base_bps == 0
+            || schedule.step_bps == 0
+            || schedule.cap_bps < schedule.base_bps
+            || schedule.cap_bps > BPS_DENOMINATOR
+        {
+            panic_with_error!(&env, Error::BadParams);
+        }
+        let id = create_circle_from_params(env.clone(), creator, params);
+        storage::write_penalty_escalation(&env, id, &schedule);
+        id
+    }
+
+    /// View the optional escalating penalty schedule for a circle.
+    pub fn get_penalty_escalation(env: Env, circle_id: u32) -> Option<PenaltyEscalation> {
+        storage::read_circle(&env, circle_id);
+        storage::read_penalty_escalation(&env, circle_id)
     }
 
     /// Member only: join an Open circle, escrowing the deposit. Activates the
@@ -643,6 +670,7 @@ impl CircleContract {
         // own cycles to become current.
         if !current_paid {
             storage::write_paid(&env, circle_id, circle.current_cycle, &member, &circle);
+            storage::write_default_streak(&env, circle_id, &member, 0);
         }
         state.prepaid_cycles += new_future;
         storage::write_member(&env, circle_id, &member, &state);
@@ -1316,6 +1344,7 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
         env.current_contract_address(),
         &circle.contribution,
     );
+    storage::write_default_streak(&env, circle_id, &member, 0);
     storage::write_paid(&env, circle_id, circle.current_cycle, &member, &circle);
     events::contrib(&env, circle_id, &member, circle.current_cycle);
     if on_behalf {
@@ -1488,3 +1517,6 @@ mod test_token_auth;
 
 #[cfg(test)]
 mod test_issue_357;
+
+#[cfg(test)]
+mod test_issue_358;

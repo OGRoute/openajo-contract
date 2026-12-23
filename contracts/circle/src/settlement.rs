@@ -112,6 +112,11 @@ fn refund_prepaid(
     }
 }
 
+fn bps_amount(amount: i128, bps: u32) -> i128 {
+    let denominator = BPS_DENOMINATOR as i128;
+    (amount / denominator) * bps as i128 + (amount % denominator) * bps as i128 / denominator
+}
+
 /// Settle a due cycle, optionally rewarding `keeper` from slashed funds.
 ///
 /// `keeper` is any address the caller supplies; if the circle's
@@ -187,6 +192,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     let mut slashed_who: Vec<Address> = vec![&env];
     let mut slashed_amt: Vec<i128> = vec![&env];
     let mut cycle_slashed: i128 = 0;
+    let penalty_escalation = crate::storage::read_penalty_escalation(&env, circle_id);
     let mut cached_states: Vec<MemberState> = vec![&env];
     for m in members.iter() {
         let st = crate::storage::read_member(&env, circle_id, &m);
@@ -212,7 +218,18 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
             payers.push_back(m.clone());
         } else {
             st.misses += 1;
-            let slash = min(st.deposit_remaining, circle.contribution);
+            let slash_target = if let Some(schedule) = &penalty_escalation {
+                let streak =
+                    crate::storage::read_default_streak(&env, circle_id, &m).saturating_add(1);
+                crate::storage::write_default_streak(&env, circle_id, &m, streak);
+                let rate = (u64::from(schedule.base_bps)
+                    + u64::from(schedule.step_bps).saturating_mul(u64::from(streak - 1)))
+                .min(u64::from(schedule.cap_bps)) as u32;
+                bps_amount(circle.contribution, rate)
+            } else {
+                circle.contribution
+            };
+            let slash = min(st.deposit_remaining, slash_target);
             if slash > 0 {
                 st.deposit_remaining -= slash;
                 pot += slash;
@@ -222,7 +239,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                 slashed_amt.push_back(slash);
                 crate::events::slash(&env, circle_id, &m, slash);
             }
-            if slash < circle.contribution {
+            if slash < slash_target {
                 st.defaulted = true;
                 crate::events::defaulted(&env, circle_id, &m);
                 rep.report_default(&this, &m, &(circle_id as u64));

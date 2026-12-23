@@ -107,6 +107,18 @@ named schedule. `schedule` is `Weekly` (604,800 seconds), `Biweekly`
 (1,209,600), `Monthly` (2,592,000), or `Custom(period_secs)`. Existing
 creation entry points continue to accept raw `period_secs`.
 
+#### `create_circle_with_escalation(creator, params, schedule) -> u32`
+
+Creates a circle with a slash schedule for missed contributions. `schedule`
+contains `base_bps`, `step_bps`, and `cap_bps`: the first consecutive miss uses
+the base fraction of the contribution, and each following miss increases it
+by the step up to the cap. A successful current-cycle contribution resets the
+member's streak. Valid rates satisfy `0 < base_bps <= cap_bps <= 10,000` and
+`step_bps > 0`. Circles created by existing entry points keep the existing
+full-contribution slash behavior.
+
+`get_penalty_escalation(circle_id)` returns the optional configured schedule.
+
 ### While a circle is `Open`
 
 | Function | Auth | Parameters | What it does |
