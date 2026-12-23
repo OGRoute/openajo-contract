@@ -19,6 +19,10 @@ pub enum DataKey {
     Weighted(Address),
     StakeConfig,
     Stake(Address),
+    /// Public key used to verify externally signed reputation attestations.
+    AttestorKey,
+    /// Attestation lifetime in seconds. Absent = one day.
+    AttestationTtl,
 }
 
 /// Legacy record shape, kept for in-place migration when `get_reputation` reads
@@ -39,6 +43,24 @@ pub struct Reputation {
     pub last_completed_at: Option<u64>,
     /// Unix timestamp (seconds) of the most recent default, or `None`.
     pub last_defaulted_at: Option<u64>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AttestationPayload {
+    /// Domain separator: the reputation contract that issued this payload.
+    pub contract: Address,
+    pub member: Address,
+    pub score: u32,
+    pub issued_at: u64,
+    pub expires_at: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReputationAttestation {
+    pub payload: AttestationPayload,
+    pub signature: soroban_sdk::BytesN<64>,
 }
 
 impl From<ReputationV1> for Reputation {

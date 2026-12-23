@@ -16,11 +16,13 @@ mod events;
 mod types;
 
 use errors::Error;
+use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{
-    contract, contractimpl, panic_with_error, token, Address, Bytes, Env, Executable, String, Vec,
+    contract, contractimpl, panic_with_error, token, Address, Bytes, BytesN, Env, Executable,
+    String, Vec,
 };
 use ttl_helpers::{extend_instance, extend_persistent, extend_persistent_long};
-use types::{DataKey, Reputation, ReputationV1};
+use types::{AttestationPayload, DataKey, Reputation, ReputationAttestation, ReputationV1};
 
 /// Maximum number of members accepted by `get_reputations`.
 const MAX_BATCH: u32 = 50;
@@ -31,6 +33,7 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 
 /// `BPS_DENOMINATOR` widened once for the `u64` weight arithmetic.
 const BPS: u64 = BPS_DENOMINATOR as u64;
+const DEFAULT_ATTESTATION_TTL_SECS: u64 = 86_400;
 
 #[contract]
 pub struct ReputationContract;
@@ -98,6 +101,82 @@ impl ReputationContract {
     /// the default long TTL window.
     pub fn get_record_ttl(env: Env) -> Option<u32> {
         env.storage().instance().get(&DataKey::RecordTtl)
+    }
+
+    /// Admin only: configure the Ed25519 public key for an external attestation
+    /// signer. The corresponding private key must remain off-chain.
+    pub fn set_attestor_key(env: Env, key: BytesN<32>) {
+        Self::get_admin(env.clone()).require_auth();
+        env.storage().instance().set(&DataKey::AttestorKey, &key);
+        extend_instance(&env);
+    }
+
+    /// Admin only: set the lifetime of new attestations in seconds.
+    pub fn set_attestation_ttl(env: Env, ttl_secs: u64) {
+        Self::get_admin(env.clone()).require_auth();
+        if ttl_secs == 0 {
+            panic_with_error!(&env, Error::InvalidAttestationTtl);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::AttestationTtl, &ttl_secs);
+        extend_instance(&env);
+    }
+
+    /// Anyone: get the canonical payload that the configured signer must sign.
+    ///
+    /// `issued_at` must be current or in the past, and the payload must still
+    /// be within its validity window when this method is called.
+    pub fn attestation_payload(env: Env, member: Address, issued_at: u64) -> AttestationPayload {
+        let payload = Self::build_attestation_payload(&env, member, issued_at);
+        if let Err(error) = Self::validate_attestation_window(&env, &payload) {
+            panic_with_error!(&env, error);
+        }
+        payload
+    }
+
+    /// Anyone: verify an external signature and package it as an attestation.
+    ///
+    /// The signature is over the XDR serialization of `payload`, as returned
+    /// by `attestation_payload`. A contract can call `verify_attestation`
+    /// before trusting the score.
+    pub fn issue_attestation(
+        env: Env,
+        payload: AttestationPayload,
+        signature: BytesN<64>,
+    ) -> ReputationAttestation {
+        if let Err(error) = Self::validate_attestation_window(&env, &payload) {
+            panic_with_error!(&env, error);
+        }
+        let key = Self::attestor_key(&env);
+        let current_score = Self::score(env.clone(), payload.member.clone());
+        if payload.contract != env.current_contract_address() || payload.score != current_score {
+            panic_with_error!(&env, Error::InvalidAttestation);
+        }
+        env.crypto()
+            .ed25519_verify(&key, &payload.clone().to_xdr(&env), &signature);
+        ReputationAttestation { payload, signature }
+    }
+
+    /// Anyone: validate an attestation's domain, expiry and Ed25519 signature.
+    ///
+    /// Invalid or expired payload fields return `false`; an invalid
+    /// cryptographic signature aborts verification.
+    pub fn verify_attestation(env: Env, attestation: ReputationAttestation) -> bool {
+        let payload = &attestation.payload;
+        let now = env.ledger().timestamp();
+        if payload.contract != env.current_contract_address()
+            || payload.score > BPS_DENOMINATOR
+            || payload.issued_at > now
+            || payload.expires_at <= now
+            || payload.expires_at <= payload.issued_at
+        {
+            return false;
+        }
+        let key = Self::attestor_key(&env);
+        env.crypto()
+            .ed25519_verify(&key, &payload.to_xdr(&env), &attestation.signature);
+        true
     }
 
     /// Authorized reporters only: record a cleanly completed circle.
@@ -219,6 +298,49 @@ impl ReputationContract {
             .instance()
             .get(&DataKey::StakeConfig)
             .unwrap_or_else(|| panic_with_error!(env, Error::StakingDisabled))
+    }
+
+    fn attestor_key(env: &Env) -> BytesN<32> {
+        env.storage()
+            .instance()
+            .get(&DataKey::AttestorKey)
+            .unwrap_or_else(|| panic_with_error!(env, Error::AttestorKeyNotSet))
+    }
+
+    fn build_attestation_payload(env: &Env, member: Address, issued_at: u64) -> AttestationPayload {
+        let ttl = env
+            .storage()
+            .instance()
+            .get(&DataKey::AttestationTtl)
+            .unwrap_or(DEFAULT_ATTESTATION_TTL_SECS);
+        let expires_at = issued_at
+            .checked_add(ttl)
+            .unwrap_or_else(|| panic_with_error!(env, Error::InvalidAttestation));
+        AttestationPayload {
+            contract: env.current_contract_address(),
+            score: Self::score(env.clone(), member.clone()),
+            member,
+            issued_at,
+            expires_at,
+        }
+    }
+
+    fn validate_attestation_window(env: &Env, payload: &AttestationPayload) -> Result<(), Error> {
+        let now = env.ledger().timestamp();
+        let ttl = env
+            .storage()
+            .instance()
+            .get(&DataKey::AttestationTtl)
+            .unwrap_or(DEFAULT_ATTESTATION_TTL_SECS);
+        if payload.issued_at > now
+            || payload.expires_at != payload.issued_at.checked_add(ttl).unwrap_or(u64::MAX)
+        {
+            return Err(Error::InvalidAttestation);
+        }
+        if now >= payload.expires_at {
+            return Err(Error::AttestationExpired);
+        }
+        Ok(())
     }
 
     fn position(env: &Env, member: &Address) -> (i128, u64) {
@@ -419,6 +541,9 @@ impl ReputationContract {
 }
 
 mod test;
+
+#[cfg(test)]
+mod test_attestation;
 
 #[cfg(test)]
 mod test_events;

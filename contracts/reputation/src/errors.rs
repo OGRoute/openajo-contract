@@ -21,4 +21,8 @@ pub enum Error {
     StakingDisabled = 9,
     StakeConfigured = 10,
     StakeLocked = 11,
+    InvalidAttestation = 12,
+    AttestationExpired = 13,
+    AttestorKeyNotSet = 14,
+    InvalidAttestationTtl = 15,
 }

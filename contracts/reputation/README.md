@@ -73,6 +73,17 @@ Both take the same parameters. Auth: `reporter`.
 | `member` | `Address` | Whose record to update |
 | `context` | `u64` | The reporting circle's id, or `0` if there is none; only emitted in the event |
 
+### Signed attestations
+
+The admin configures an Ed25519 public key with `set_attestor_key` and an
+expiry window in seconds with `set_attestation_ttl` (one day by default).
+`attestation_payload(member, issued_at)` returns the domain-separated payload
+for an off-chain trusted signer to sign. `issue_attestation(payload, signature)`
+checks the signature and current score; `verify_attestation(attestation)`
+lets third-party contracts check the signature and expiry. The corresponding
+private key must remain off-chain because a Soroban contract cannot generate
+Ed25519 signatures itself. Signatures cover the payload's XDR serialization.
+
 ### Views
 
 Anyone can call these.
