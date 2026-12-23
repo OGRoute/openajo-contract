@@ -26,7 +26,7 @@ fn join_allows_member_meeting_min_score() {
     // b has a perfect score (1 completion -> 100).
     award_completions(&f, b, 1);
 
-    let mut p = params(&f.token.address, 2);
+    let mut p = params(&f.env, &f.token.address, 2);
     p.min_score = Some(100);
     let id = f.client.create_circle_with_params(a, &p);
 
@@ -42,7 +42,7 @@ fn join_reverts_when_score_below_min() {
     f.rep.report_completion(&f.client.address, b, &0u64);
     f.rep.report_default(&f.client.address, b, &0u64);
 
-    let mut p = params(&f.token.address, 2);
+    let mut p = params(&f.env, &f.token.address, 2);
     p.min_score = Some(80);
     let id = f.client.create_circle_with_params(a, &p);
 
@@ -58,7 +58,7 @@ fn join_without_min_score_allows_anyone() {
     let f = setup();
     let [a, b, _c] = &f.members;
     // b has no history (score 0), but the circle sets no gate.
-    let p = params(&f.token.address, 2); // min_score: None
+    let p = params(&f.env, &f.token.address, 2); // min_score: None
     let id = f.client.create_circle_with_params(a, &p);
 
     f.client.join(&id, b);
@@ -113,7 +113,7 @@ fn create_circle_reverts_for_unlisted_token_when_enabled() {
     let [a, _b, _c] = &f.members;
     f.client.set_token_allowlist_enabled(&true);
 
-    let p = params(&f.token.address, 2);
+    let p = params(&f.env, &f.token.address, 2);
     assert_eq!(
         f.client.try_create_circle_with_params(a, &p),
         Err(Ok(Error::TokenNotAllowed.into()))
@@ -128,7 +128,7 @@ fn create_circle_succeeds_for_listed_token() {
     f.client.add_token_allowlist(&f.token.address);
     assert!(f.client.is_token_allowed(&f.token.address));
 
-    let p = params(&f.token.address, 2);
+    let p = params(&f.env, &f.token.address, 2);
     let id = f.client.create_circle_with_params(a, &p);
     assert_eq!(f.client.get_circle(&id).token, f.token.address);
 }
@@ -146,7 +146,7 @@ fn disabling_allowlist_allows_any_token() {
     f.client.set_token_allowlist_enabled(&false);
     assert!(!f.client.token_allowlist_enabled());
 
-    let p = params(&f.token.address, 2);
+    let p = params(&f.env, &f.token.address, 2);
     let id = f.client.create_circle_with_params(a, &p);
     assert_eq!(f.client.get_circle(&id).token, f.token.address);
 }

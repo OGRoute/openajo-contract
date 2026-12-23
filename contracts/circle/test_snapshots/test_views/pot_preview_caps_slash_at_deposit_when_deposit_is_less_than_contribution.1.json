@@ -563,6 +563,12 @@
                   },
                   {
                     "key": {
+                      "symbol": "description"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "ended_at"
                     },
                     "val": {
@@ -579,11 +585,37 @@
                   },
                   {
                     "key": {
+                      "symbol": "invite_hash"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "invite_only"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "max_defaults"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -604,6 +636,14 @@
                       "symbol": "min_score"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "name"
+                    },
+                    "val": {
+                      "bytes": ""
+                    }
                   },
                   {
                     "key": {
@@ -754,6 +794,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -833,6 +881,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -905,6 +961,14 @@
                   {
                     "key": {
                       "symbol": "misses"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "prepaid_cycles"
                     },
                     "val": {
                       "u32": 0
@@ -1021,7 +1085,7 @@
                   }
                 ]
               },
-              "durability": "temporary",
+              "durability": "persistent",
               "val": {
                 "bool": true
               }
@@ -1029,7 +1093,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 15
+        "live_until": 519120
       },
       {
         "entry": {
@@ -1054,7 +1118,7 @@
                   }
                 ]
               },
-              "durability": "temporary",
+              "durability": "persistent",
               "val": {
                 "bool": true
               }
@@ -1062,7 +1126,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 15
+        "live_until": 519120
       },
       {
         "entry": {

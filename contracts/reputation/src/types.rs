@@ -21,6 +21,10 @@ pub enum DataKey {
     /// One history record by (member, 0-based index) in insertion order
     /// (#226). Persistent storage.
     HistRec(Address, u32),
+    Decay,
+    Weighted(Address),
+    StakeConfig,
+    Stake(Address),
 }
 
 /// Which outcome a [`ReputationRecord`] records.
