@@ -216,6 +216,30 @@ cargo update -p ed25519-dalek@3.0.0 --precise 2.2.0
 The committed `Cargo.lock` already has this pin, so a normal checkout is fine. You
 only need the command if you regenerate the lockfile from scratch.
 
+## Diagnosing a failed call
+
+A failed call reports only an error number (`Error(Contract, #8)`). The contract
+also writes *which function failed, for which circle and address, and the error's
+message* to the diagnostic log, through `errors::fail`:
+
+```
+contract error: code, message, function, circle_id, member
+  8, "the member has already paid this cycle", validate_not_paid, 0, G...
+```
+
+The log costs nothing in the normal release build: Soroban compiles `log!` out
+unless debug assertions are on, so the deployed wasm and its behaviour are
+unchanged. To see it:
+
+* in tests, `env.logs().all()`, or run with `-- --nocapture`;
+* on a network, build with the logging profile and deploy that wasm to a test
+  network: `stellar contract build --profile release-with-logs`. It is larger,
+  so it is for debugging, not for the wasm you ship.
+
+Every failure goes through `fail`; a test (`production_code_has_no_raw_panics`)
+fails if a `unwrap()`, `expect(`, `panic!` or bare `panic_with_error!` appears in
+production code.
+
 ## CI
 
 Every pull request runs, as one job named **Test, lint, wasm build**:

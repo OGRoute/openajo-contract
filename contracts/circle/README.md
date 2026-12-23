@@ -41,8 +41,41 @@ Sets up the instance. Works once. Auth: none.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `admin` | `Address` | May change the open-circle cap and the protocol fee; also the initial fee recipient |
-| `reputation` | `Address` | The `reputation` contract that outcomes are reported to |
+| `admin` | `Address` | May change admin settings (open-circle cap, protocol fee), transfer admin and upgrade the contract; also the initial fee recipient |
+| `reputation` | `Address` | The `reputation` contract that outcomes are reported to; the zero address reverts `BadParams` (#234), since settlement reports to it |
+
+#### `propose_admin(admin, new_admin)`
+
+Starts a two-step admin handover. Auth: `admin`, which must be the stored admin.
+Stores `new_admin` as the pending admin and emits `propose_admin`. The stored
+admin does not change until `new_admin` accepts.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | Must be and sign as the stored admin |
+| `new_admin` | `Address` | Proposed next admin |
+
+#### `accept_admin(new_admin)`
+
+Completes a handover. Auth: `new_admin`, which must match the pending proposal
+(else `NotPendingAdmin`). Updates `config.admin`, clears the pending entry and
+emits `accept_admin`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `new_admin` | `Address` | The proposed admin, signing to accept |
+
+#### `upgrade(admin, new_wasm_hash)`
+
+Replaces the contract's Wasm in place. Auth: `admin`, which must be the stored
+admin (else `NotAdmin`). The hash must already be uploaded. Emits `upgrade` with
+the hash. Storage and escrowed funds stay in place. See
+[upgrades](../../docs/design/upgrades.md).
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | Must be and sign as the stored admin |
+| `new_wasm_hash` | `BytesN<32>` | Hash of the uploaded replacement Wasm |
 
 #### `set_open_circle_cap(cap)`
 
@@ -98,7 +131,13 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `creator` | `Address` | Creates the circle and becomes its first member |
-| `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above |
+| `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above, plus `max_misses`, `min_score`, `slash_bps` and `post_payout_lock_secs` |
+
+`CircleParams` is where new circle settings live, so it is the only way to set
+`slash_bps` (the fraction of a missed contribution taken from the deposit, in
+basis points; `10_000` = all of it, which is what the other constructors use)
+and `post_payout_lock_secs` (how long after being paid a member must stay
+before they may `leave`; `0` = no lock).
 
 ### While a circle is `Open`
 
@@ -114,6 +153,7 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 
 | Function | Auth | Parameters | What it does |
 | --- | --- | --- | --- |
+| `leave(circle_id, member)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: a member who has already been paid, not the creator | Marks the member `exited` and returns what is left of their deposit, once `post_payout_lock_secs` has elapsed since their payout. Reverts `BadStatus` inside the lock window, and for any member still owed a payout |
 | `contribute(circle_id, member)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: paying member | Pays the member's contribution for the current cycle |
 | `contribute_for(circle_id, payer, member)` | `payer` | `circle_id: u32`: the circle<br>`payer: Address`: sponsor who funds it<br>`member: Address`: member credited as paid | Pays a member's contribution on their behalf (#40); the member need not sign |
 | `prepay_contribution(circle_id, member, cycles)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: prepaying member<br>`cycles: u32`: cycles to fund from the earliest unpaid one | Escrows several cycles up front (#41); applied automatically per cycle, refunded if the circle ends early |
@@ -131,7 +171,9 @@ Anyone can call these. `circle_id` is a `u32` and `member` an `Address`.
 | Function | Returns |
 | --- | --- |
 | `get_circle(circle_id) -> Circle` | The circle's settings and state |
-| `get_circles(start, limit) -> Vec<(u32, Circle)>` | Circles with ids from `start: u32`, at most `limit: u32` and never more than `MAX_PAGE_SIZE` (`50`) |
+| `get_circles(start, limit) -> Vec<(u32, Circle)>` | Circles with ids from `start: u32`, at most `limit: u32` and never more than `MAX_PAGE_SIZE` (`50`). Ids are dense and cancelled circles stay in the page (status `Cancelled`), so a short page means the id range is exhausted (#236) |
+| `get_circles_paged(start, limit) -> (Vec<(u32, Circle)>, bool)` | As `get_circles`, plus `has_more`: whether more circle ids exist beyond the returned page (#236) |
+| `get_deposit_remaining(circle_id, member) -> i128` | The member's remaining escrowed deposit (`MemberState::deposit_remaining`); `0` for an unknown circle or member. Read-only, does not extend TTL (#235) |
 | `total_circles() -> u32` | Number of circles ever created; ids run from `0` |
 | `get_members(circle_id) -> Vec<Address>` | Members in default payout order |
 | `get_member(circle_id, member) -> MemberState` | Remaining deposit, and whether the member has received the pot or defaulted |
@@ -181,6 +223,7 @@ changing one is a breaking change.
 | `join` | `(id, member)` | A member joins |
 | `remove` | `(id, member)` | The creator removes a member |
 | `start` | `id` | The last member joins and the circle becomes `Active` |
+| `circle_activated` | `(id, started_at, member_count)` | The circle transitions `Open` → `Active` (#233); `started_at` is the effective start time and `member_count` equals the circle's `size` |
 | `cancel` | `id` | The creator cancels the circle |
 | `contrib` | `(id, member, cycle)` | A member pays for a cycle |
 | `invite` | `(id, creator, member)` | The creator invites an address to an invite-only circle (#38) |
@@ -195,6 +238,9 @@ changing one is a breaking change.
 | `complete` | `id` | The circle completes |
 | `orderset` | `id` | A custom payout order is set |
 | `swappos` | `(id, a, b)` | Two members swap places |
+| `upgrade` | `new_wasm_hash` | The admin replaces the contract Wasm |
+| `propose_admin` | `new_admin` | The admin proposes a new admin |
+| `accept_admin` | `new_admin` | The proposed admin accepts the transfer |
 
 ## Known limitations
 
@@ -222,10 +268,10 @@ The contract is unaudited and deployed to testnet only. See
   ([#25](https://github.com/OGRoute/openajo-contract/issues/25)), deposit
   refunds ([#26](https://github.com/OGRoute/openajo-contract/issues/26)),
   `set_fee` and `set_open_circle_cap`.
-- **There is no pause, admin transfer or upgrade function**
-  ([#34](https://github.com/OGRoute/openajo-contract/issues/34),
-  [#32](https://github.com/OGRoute/openajo-contract/issues/32),
-  [#30](https://github.com/OGRoute/openajo-contract/issues/30)).
+- **There is no pause function**
+  ([#34](https://github.com/OGRoute/openajo-contract/issues/34)).
+  Admin transfer and upgrades are available; see
+  [Upgrades and admin transfer](../../docs/design/upgrades.md).
 - **Anyone can call `initialize` first.** Deploy and initialize together, and
   check the `init` event.
 

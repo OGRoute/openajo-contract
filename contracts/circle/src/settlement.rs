@@ -1,14 +1,52 @@
 //! Settlement logic for the circle contract.
 
 use core::cmp::min;
+use ttl_helpers::extend_instance;
 
 use soroban_sdk::token;
-use soroban_sdk::{panic_with_error, vec, Address, Env, Vec};
+use soroban_sdk::{vec, Address, Env, Vec};
 
-use crate::errors::Error;
+use crate::errors::{fail, Error};
 use crate::storage::DataKey;
 use crate::types::{Circle, CircleStatus, GlobalConfig, MemberState};
-use crate::ReputationClient;
+use crate::{ReputationClient, BPS_DENOMINATOR};
+
+/// Split a settled cycle's `pot` into `(protocol_fee, keeper_reward,
+/// recipient_amount)`. The three always add up to `pot`.
+///
+/// `slashed` is the part of `pot` that came from slashed deposits. The keeper
+/// reward is a share of that part only, never of members' contributions. The
+/// protocol fee is taken from what is left after the keeper reward. Both round
+/// down, so any remainder stays with the recipient.
+pub(crate) fn apply_fees(
+    pot: i128,
+    slashed: i128,
+    fee_bps: u32,
+    keeper_bps: u32,
+) -> (i128, i128, i128) {
+    let keeper_reward = slashed * keeper_bps as i128 / BPS_DENOMINATOR as i128;
+    let after_keeper = pot - keeper_reward;
+    let protocol_fee = after_keeper * fee_bps as i128 / BPS_DENOMINATOR as i128;
+    (protocol_fee, keeper_reward, after_keeper - protocol_fee)
+}
+
+/// When `cycle` of `circle` ends: `started_at + (cycle + 1) * period_secs`,
+/// checked. A period large enough to overflow `u64` fails with
+/// `Error::Overflow` instead of an unstructured arithmetic panic.
+pub fn cycle_deadline(env: &Env, circle_id: u32, circle: &Circle, cycle: u32) -> u64 {
+    (u64::from(cycle) + 1)
+        .checked_mul(circle.period_secs)
+        .and_then(|span| circle.started_at.checked_add(span))
+        .unwrap_or_else(|| {
+            fail(
+                env,
+                Error::Overflow,
+                "cycle_deadline",
+                Some(circle_id),
+                None,
+            )
+        })
+}
 
 /// Whether the current cycle of an `Active` circle may be settled now: every
 /// active member has paid, or the cycle deadline plus the circle's grace
@@ -16,7 +54,7 @@ use crate::ReputationClient;
 /// `settle_if_due` apply.
 pub fn cycle_is_due(env: &Env, circle_id: u32, circle: &Circle) -> bool {
     let cycle = circle.current_cycle;
-    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+    let deadline = cycle_deadline(env, circle_id, circle, cycle);
     // Missed contributions get the configured grace period before they can
     // be slashed.
     if env.ledger().timestamp() > deadline.saturating_add(circle.grace_secs) {
@@ -105,10 +143,16 @@ fn refund_prepaid(
 pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let circle = crate::storage::read_circle(&env, circle_id);
     if circle.status != CircleStatus::Active {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "settle_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     if !cycle_is_due(&env, circle_id, &circle) {
-        panic_with_error!(&env, Error::NotDue);
+        fail(&env, Error::NotDue, "settle_cycle", Some(circle_id), None);
     }
     settle_due_cycle(env, circle_id, circle, keeper);
 }
@@ -139,9 +183,16 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // all entry points of this contract.
     let guard_key = DataKey::Settling(circle_id);
     if env.storage().instance().has(&guard_key) {
-        panic_with_error!(&env, Error::Reentrant);
+        fail(
+            &env,
+            Error::Reentrant,
+            "settle_due_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     env.storage().instance().set(&guard_key, &true);
+    extend_instance(&env);
 
     let members = crate::storage::read_members(&env, circle_id);
     let cycle = circle.current_cycle;
@@ -168,13 +219,24 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     let mut slashed_who: Vec<Address> = vec![&env];
     let mut slashed_amt: Vec<i128> = vec![&env];
     let mut cycle_slashed: i128 = 0;
+    // #225: members whose default is reported to `reputation` at the end of
+    // the loop, in one cross-contract call instead of one per member.
+    let mut default_reports: Vec<Address> = vec![&env];
     let mut cached_states: Vec<MemberState> = vec![&env];
     for m in members.iter() {
         let st = crate::storage::read_member(&env, circle_id, &m);
         cached_states.push_back(st);
     }
     for (idx, m) in (0_u32..).zip(members.iter()) {
-        let mut st = cached_states.get(idx).unwrap();
+        let mut st = cached_states.get(idx).unwrap_or_else(|| {
+            fail(
+                &env,
+                Error::NotMember,
+                "settle_due_cycle",
+                Some(circle_id),
+                Some(&m),
+            )
+        });
         if !st.is_active() {
             continue;
         }
@@ -193,7 +255,11 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
             payers.push_back(m.clone());
         } else {
             st.misses += 1;
-            let slash = min(st.deposit_remaining, circle.contribution);
+            // #228: the penalty is `slash_bps` of the missed contribution
+            // (10 000 bps = the whole of it, the pre-#228 behaviour), capped
+            // at what is left of the member's deposit.
+            let slash_due = circle.contribution * circle.slash_bps as i128 / 10_000;
+            let slash = min(st.deposit_remaining, slash_due);
             if slash > 0 {
                 st.deposit_remaining -= slash;
                 pot += slash;
@@ -203,10 +269,11 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                 slashed_amt.push_back(slash);
                 crate::events::slash(&env, circle_id, &m, slash);
             }
-            if slash < circle.contribution {
+            if slash < slash_due {
+                // The deposit could not cover even the reduced penalty.
                 st.defaulted = true;
                 crate::events::defaulted(&env, circle_id, &m);
-                rep.report_default(&this, &m, &(circle_id as u64));
+                default_reports.push_back(m.clone());
             } else if circle.max_misses > 0 && st.misses >= circle.max_misses {
                 // Reached the circle's miss limit with deposit left: exit the
                 // member after this cycle's slash and return the rest of the
@@ -219,11 +286,14 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                 }
                 st.exited = true;
                 crate::events::exited(&env, circle_id, &m, refund);
-                rep.report_default(&this, &m, &(circle_id as u64));
+                default_reports.push_back(m.clone());
             }
             crate::storage::write_member(&env, circle_id, &m, &st);
         }
     }
+
+    // #225: report every default this cycle produced in one call.
+    report_defaults(&rep, &this, &default_reports, circle_id);
 
     // Delete the Paid flags for this cycle; they are never read again after
     // settlement and removing them frees ledger entries.
@@ -231,10 +301,9 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         crate::storage::remove_paid(&env, circle_id, cycle, &p);
     }
 
-    // 2) Compute keeper reward from this cycle's slashes only — never from
-    //    contributions. The reward is deducted from the pot before payout.
+    // 2) This cycle's slashes: the only part of the pot the keeper reward may
+    //    come from (see `apply_fees`).
     let slash_this_cycle = circle.slashed_total - old_slashed_total;
-    let keeper_reward = (slash_this_cycle * circle.keeper_reward_bps as i128) / 10_000;
 
     // 3) Find the first recipient in payout order: custom order if set,
     //    otherwise join order (the members list). The protocol fee is
@@ -252,18 +321,17 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     let settle_recipient = recipient.clone();
     match recipient {
         Some(r) => {
+            let (fee, keeper_reward, payout_pot) = apply_fees(
+                pot,
+                slash_this_cycle,
+                config.fee_bps,
+                circle.keeper_reward_bps,
+            );
             // Pay keeper from slash proceeds (never from contributions).
             if keeper_reward > 0 {
                 tok.transfer(&this, &keeper, &keeper_reward);
                 crate::events::keeper_reward(&env, circle_id, &keeper, keeper_reward);
             }
-            // Deduct protocol fee from the net pot after keeper.
-            let fee = if config.fee_bps > 0 {
-                (pot - keeper_reward) * config.fee_bps as i128 / 10_000
-            } else {
-                0
-            };
-            let payout_pot = pot - keeper_reward - fee;
             if fee > 0 {
                 tok.transfer(&this, &config.fee_recipient, &fee);
                 // #261: accumulate the cumulative protocol fee counter.
@@ -281,6 +349,8 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
             }
             let mut st = crate::storage::read_member(&env, circle_id, &r);
             st.received = true;
+            // #227: the post-payout lock runs from here.
+            st.received_at = now;
             crate::storage::write_member(&env, circle_id, &r, &st);
             crate::events::payout(&env, circle_id, &r, payout_pot, cycle, fee);
         }
@@ -319,15 +389,23 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                     }
                 }
                 // A pot carried over from a force-skipped cycle (#224) is
-                // split equally among the slashed members here; with no
-                // payers and no slashes there is nobody left to refund it
-                // to (the skipped cycle's payers are not tracked) and it
-                // stays in the contract.
+                // split equally among the slashed members here. With no
+                // slashes either (e.g. a zero-deposit circle whose members
+                // all just defaulted), the skipped cycle's payers are not
+                // tracked, so fall back to splitting among all members —
+                // the same fallback `force_skip_cycle` uses — rather than
+                // stranding the carried pot in a Completed circle (#237).
                 let n_slashed = slashed_who.len();
-                if carried_pot > 0 && n_slashed > 0 {
-                    let share = carried_pot / (n_slashed as i128);
-                    let remainder = carried_pot - share * (n_slashed as i128);
-                    for (i, w) in (0_u32..).zip(slashed_who.iter()) {
+                if carried_pot > 0 {
+                    let targets: &Vec<Address> = if n_slashed > 0 {
+                        &slashed_who
+                    } else {
+                        &members
+                    };
+                    let n_targets = targets.len();
+                    let share = carried_pot / (n_targets as i128);
+                    let remainder = carried_pot - share * (n_targets as i128);
+                    for (i, w) in (0_u32..).zip(targets.iter()) {
                         let mut amount = share;
                         if i == 0 {
                             amount += remainder;
@@ -364,6 +442,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     if done {
         circle.status = CircleStatus::Completed;
         circle.ended_at = now;
+        let mut completion_reports: Vec<Address> = vec![&env];
         for m in members.iter() {
             let mut st = crate::storage::read_member(&env, circle_id, &m);
             if st.is_active() {
@@ -374,12 +453,14 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                     crate::storage::write_member(&env, circle_id, &m, &st);
                     crate::events::refund(&env, circle_id, &m, amount);
                 }
-                rep.report_completion(&this, &m, &(circle_id as u64));
+                completion_reports.push_back(m.clone());
             }
         }
         // #41: refund prepaid cycles the shortened rotation never reached,
         // so a completed circle leaves nothing escrowed.
         refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
+        // #225: one cross-contract call for the whole circle's completions.
+        report_completions(&rep, &this, &completion_reports, circle_id);
         crate::events::complete(&env, circle_id);
     } else {
         circle.current_cycle = cycle + 1;
@@ -391,6 +472,10 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // edge), so it must not be paid again next cycle (#224).
     circle.carried_pot = 0;
     crate::storage::write_circle(&env, circle_id, &circle);
+    // The next cycle may be longer than a write's default lifetime (#23).
+    if circle.status == CircleStatus::Active {
+        crate::storage::bump_cycle(&env, circle_id, &circle, &members);
+    }
 
     // ── Clear re-entrancy guard ──────────────────────────────────────────────
     env.storage().instance().remove(&guard_key);
@@ -421,16 +506,29 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
 pub fn force_skip_cycle(env: Env, circle_id: u32) {
     let config: GlobalConfig = crate::storage::read_config(&env);
     config.admin.require_auth();
+    extend_instance(&env);
 
     let mut circle = crate::storage::read_circle(&env, circle_id);
     if circle.status != CircleStatus::Active {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "force_skip_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     let now = env.ledger().timestamp();
     let cycle = circle.current_cycle;
-    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+    let deadline = cycle_deadline(&env, circle_id, &circle, cycle);
     if now >= deadline {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "force_skip_cycle",
+            Some(circle_id),
+            None,
+        );
     }
 
     let members = crate::storage::read_members(&env, circle_id);
@@ -476,6 +574,9 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
     if let Some(r) = &skipped_recipient {
         let mut st = crate::storage::read_member(&env, circle_id, r);
         st.received = true;
+        // #227: a forfeited turn consumes the member's place in the rotation
+        // just like a payout does, so the post-payout lock runs from here too.
+        st.received_at = now;
         crate::storage::write_member(&env, circle_id, r, &st);
     }
 
@@ -513,6 +614,7 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
         circle.status = CircleStatus::Completed;
         circle.ended_at = now;
         let rep = ReputationClient::new(&env, &config.reputation);
+        let mut completion_reports: Vec<Address> = vec![&env];
         for m in members.iter() {
             let mut st = crate::storage::read_member(&env, circle_id, &m);
             if st.is_active() {
@@ -523,11 +625,12 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
                     crate::storage::write_member(&env, circle_id, &m, &st);
                     crate::events::refund(&env, circle_id, &m, amount);
                 }
-                rep.report_completion(&this, &m, &(circle_id as u64));
+                completion_reports.push_back(m.clone());
             }
         }
         // #41: refund prepaid cycles the finished rotation never reached.
         refund_prepaid(&env, circle_id, &circle, &members, &tok, &this);
+        report_completions(&rep, &this, &completion_reports, circle_id);
         crate::events::complete(&env, circle_id);
     } else {
         circle.current_cycle = cycle + 1;
@@ -535,4 +638,44 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
         apply_prepaid_for_cycle(&env, circle_id, &circle, &members, cycle + 1);
     }
     crate::storage::write_circle(&env, circle_id, &circle);
+    // The next cycle may be longer than a write's default lifetime (#23).
+    if circle.status == CircleStatus::Active {
+        crate::storage::bump_cycle(&env, circle_id, &circle, &members);
+    }
+}
+
+/// Report `members` to the `reputation` contract as completions, using the
+/// batch entry point when there is more than one (#225).
+///
+/// One member still goes through the single entry point: the batch call would
+/// carry a `Vec` for no benefit. An empty list reports nothing.
+fn report_completions(
+    rep: &ReputationClient,
+    reporter: &Address,
+    members: &Vec<Address>,
+    circle_id: u32,
+) {
+    let context = circle_id as u64;
+    match members.len() {
+        0 => {}
+        1 => rep.report_completion(reporter, &members.get_unchecked(0), &context),
+        _ => rep.batch_report_completion(reporter, members, &context),
+    }
+}
+
+/// Report `members` to the `reputation` contract as defaults, using the batch
+/// entry point when there is more than one (#225). See
+/// [`report_completions`].
+fn report_defaults(
+    rep: &ReputationClient,
+    reporter: &Address,
+    members: &Vec<Address>,
+    circle_id: u32,
+) {
+    let context = circle_id as u64;
+    match members.len() {
+        0 => {}
+        1 => rep.report_default(reporter, &members.get_unchecked(0), &context),
+        _ => rep.batch_report_default(reporter, members, &context),
+    }
 }

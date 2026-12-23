@@ -7,7 +7,7 @@
 //! `docs/reference/events.md`; `test_events.rs` pins every shape.
 
 use crate::types::Reputation;
-use soroban_sdk::{contractevent, Address, Bytes, Env};
+use soroban_sdk::{contractevent, Address, Bytes, BytesN, Env};
 
 #[contractevent(topics = ["rep", "init"], data_format = "single-value")]
 pub struct RepInit {
@@ -43,6 +43,21 @@ pub struct RepCorrection {
     pub before: Reputation,
     pub after: Reputation,
     pub reason_hash: Bytes,
+}
+
+#[contractevent(topics = ["rep", "upgrade"], data_format = "single-value")]
+pub struct RepUpgrade {
+    pub new_wasm_hash: BytesN<32>,
+}
+
+#[contractevent(topics = ["rep", "propose_admin"], data_format = "single-value")]
+pub struct RepAdminProposed {
+    pub new_admin: Address,
+}
+
+#[contractevent(topics = ["rep", "accept_admin"], data_format = "single-value")]
+pub struct RepAdminAccepted {
+    pub new_admin: Address,
 }
 
 /// Emitted once when the contract is initialized, so monitors can see which
@@ -102,6 +117,33 @@ pub fn correction(
         before: before.clone(),
         after: after.clone(),
         reason_hash: reason_hash.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the admin replaces the contract Wasm (#31). `new_wasm_hash`
+/// is the hash installed with `env.deployer().update_current_contract_wasm`.
+pub fn upgrade(env: &Env, new_wasm_hash: &BytesN<32>) {
+    RepUpgrade {
+        new_wasm_hash: new_wasm_hash.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the current admin proposes a new admin (#33). The proposal
+/// takes effect only after `accept_admin` is called by `new_admin`.
+pub fn admin_proposed(env: &Env, new_admin: &Address) {
+    RepAdminProposed {
+        new_admin: new_admin.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the proposed admin accepts the transfer and becomes the
+/// stored admin (#33).
+pub fn admin_accepted(env: &Env, new_admin: &Address) {
+    RepAdminAccepted {
+        new_admin: new_admin.clone(),
     }
     .publish(env);
 }

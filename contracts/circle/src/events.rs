@@ -6,7 +6,7 @@
 //! `single-value` data format, so field order is the wire order. See
 //! `docs/reference/events.md`; `test_events.rs` pins every shape.
 
-use soroban_sdk::{contractevent, Address, Env, Vec};
+use soroban_sdk::{contractevent, Address, BytesN, Env, Vec};
 
 #[contractevent(topics = ["circle", "init"], data_format = "vec")]
 pub struct CircleInit {
@@ -22,6 +22,12 @@ pub struct CircleCreate {
 
 #[contractevent(topics = ["circle", "join"], data_format = "vec")]
 pub struct CircleJoin {
+    pub id: u32,
+    pub member: Address,
+}
+
+#[contractevent(topics = ["circle", "leave"], data_format = "vec")]
+pub struct CircleLeave {
     pub id: u32,
     pub member: Address,
 }
@@ -49,9 +55,57 @@ pub struct CircleCreatorTransferred {
     pub to: Address,
 }
 
+#[contractevent(topics = ["circle", "received"], data_format = "vec")]
+pub struct CircleReceived {
+    pub id: u32,
+    pub token: Address,
+    pub from: Address,
+    pub member: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "anchor_set"], data_format = "vec")]
+pub struct CircleAnchorSet {
+    pub anchor: Address,
+    pub allowed: bool,
+}
+
+#[contractevent(topics = ["circle", "anchor_open"], data_format = "vec")]
+pub struct CircleAnchorOpen {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
+    pub expires_at: u64,
+}
+
+#[contractevent(topics = ["circle", "anchor_conf"], data_format = "vec")]
+pub struct CircleAnchorConfirmed {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "anchor_exp"], data_format = "vec")]
+pub struct CircleAnchorExpired {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
+}
+
 #[contractevent(topics = ["circle", "start"], data_format = "single-value")]
 pub struct CircleStart {
     pub id: u32,
+}
+
+#[contractevent(topics = ["circle", "circle_activated"], data_format = "vec")]
+pub struct CircleActivated {
+    pub id: u32,
+    pub started_at: u64,
+    pub member_count: u32,
 }
 
 #[contractevent(topics = ["circle", "contrib"], data_format = "vec")]
@@ -211,6 +265,21 @@ pub struct CircleFeesWithdrawn {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["circle", "upgrade"], data_format = "single-value")]
+pub struct CircleUpgrade {
+    pub new_wasm_hash: BytesN<32>,
+}
+
+#[contractevent(topics = ["circle", "propose_admin"], data_format = "single-value")]
+pub struct CircleAdminProposed {
+    pub new_admin: Address,
+}
+
+#[contractevent(topics = ["circle", "accept_admin"], data_format = "single-value")]
+pub struct CircleAdminAccepted {
+    pub new_admin: Address,
+}
+
 /// Emitted once when the contract is initialized, with the admin that took
 /// control and the reputation contract it reports to.
 pub fn init(env: &Env, admin: &Address, reputation: &Address) {
@@ -231,6 +300,16 @@ pub fn create(env: &Env, id: u32, creator: &Address) {
 
 pub fn join(env: &Env, id: u32, member: &Address) {
     CircleJoin {
+        id,
+        member: member.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when a member leaves an `Open` circle and takes the deposit back.
+/// A sole creator leaving cancels the circle instead, which emits `cancel`.
+pub fn leave(env: &Env, id: u32, member: &Address) {
+    CircleLeave {
         id,
         member: member.clone(),
     }
@@ -271,6 +350,21 @@ pub fn start(env: &Env, id: u32) {
     CircleStart { id }.publish(env);
 }
 
+/// Emitted when a circle transitions `Open` -> `Active` (#233): the last
+/// member joined and `size` was reached. Carries the effective `started_at`
+/// (`max(ledger timestamp, start_at)`) and the `member_count` at activation
+/// (always equal to the circle's `size`) so an indexer can record when the
+/// circle went live without polling the circle afterwards. Emitted alongside
+/// the legacy bare-id `start` event, which is kept for existing consumers.
+pub fn activated(env: &Env, id: u32, started_at: u64, member_count: u32) {
+    CircleActivated {
+        id,
+        started_at,
+        member_count,
+    }
+    .publish(env);
+}
+
 pub fn contrib(env: &Env, id: u32, member: &Address, cycle: u32) {
     CircleContrib {
         id,
@@ -304,6 +398,28 @@ pub fn contrib_for(env: &Env, id: u32, payer: &Address, member: &Address, cycle:
         payer: payer.clone(),
         member: member.clone(),
         cycle,
+    }
+    .publish(env);
+}
+
+/// Emitted by `receive_transfer` (#342) once an incoming transfer has been
+/// matched to a circle and credited. The plain `contrib` event is emitted too,
+/// so existing consumers are unaffected; this one adds the token and amount the
+/// transfer carried.
+pub fn received(
+    env: &Env,
+    id: u32,
+    token: &Address,
+    from: &Address,
+    member: &Address,
+    amount: i128,
+) {
+    CircleReceived {
+        id,
+        token: token.clone(),
+        from: from.clone(),
+        member: member.clone(),
+        amount,
     }
     .publish(env);
 }
@@ -435,6 +551,71 @@ pub fn order_set(env: &Env, id: u32) {
     CircleOrderSet { id }.publish(env);
 }
 
+/// Emitted when the admin allows or removes an anchor (#341).
+pub fn anchor_set(env: &Env, anchor: &Address, allowed: bool) {
+    CircleAnchorSet {
+        anchor: anchor.clone(),
+        allowed,
+    }
+    .publish(env);
+}
+
+/// Emitted when an anchor opens a pending deposit for a member (#341).
+pub fn anchor_open(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+    expires_at: u64,
+) {
+    CircleAnchorOpen {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+        expires_at,
+    }
+    .publish(env);
+}
+
+/// Emitted when an anchor confirms a deposit and the member is credited (#341).
+/// The usual `contrib` and `contrib_for` events are emitted too.
+pub fn anchor_confirmed(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+    amount: i128,
+) {
+    CircleAnchorConfirmed {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+        amount,
+    }
+    .publish(env);
+}
+
+/// Emitted when a pending anchor deposit is expired after its timeout (#341).
+pub fn anchor_expired(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+) {
+    CircleAnchorExpired {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+    }
+    .publish(env);
+}
+
 /// Emitted when the admin adds (`allowed = true`) or removes
 /// (`allowed = false`) a token from the allow-list (#260).
 pub fn token_allowed(env: &Env, token: &Address, allowed: bool) {
@@ -504,6 +685,33 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
     CircleFeesWithdrawn {
         recipient: recipient.clone(),
         amount,
+    }
+    .publish(env);
+}
+
+/// Emitted when the admin replaces the contract Wasm (#30). `new_wasm_hash`
+/// is the hash installed with `env.deployer().update_current_contract_wasm`.
+pub fn upgrade(env: &Env, new_wasm_hash: &BytesN<32>) {
+    CircleUpgrade {
+        new_wasm_hash: new_wasm_hash.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the current admin proposes a new admin (#32). The proposal
+/// takes effect only after `accept_admin` is called by `new_admin`.
+pub fn admin_proposed(env: &Env, new_admin: &Address) {
+    CircleAdminProposed {
+        new_admin: new_admin.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the proposed admin accepts the transfer and becomes the
+/// stored admin (#32).
+pub fn admin_accepted(env: &Env, new_admin: &Address) {
+    CircleAdminAccepted {
+        new_admin: new_admin.clone(),
     }
     .publish(env);
 }

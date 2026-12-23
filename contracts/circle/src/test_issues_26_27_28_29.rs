@@ -6,11 +6,7 @@ extern crate std;
 
 use crate::errors::Error;
 use crate::test_utils::{params, setup, CONTRIB, DEPOSIT, PERIOD};
-use soroban_sdk::{
-    symbol_short,
-    testutils::{Address as _, Events as _, Ledger},
-    vec, IntoVal, Symbol,
-};
+use soroban_sdk::testutils::{Events as _, Ledger};
 
 // ---- #26: refund events ----------------------------------------------------
 
@@ -26,14 +22,21 @@ fn cancel_emits_one_refund_event_per_deposit() {
 
     f.client.cancel(&id, a);
 
-    let refund_topics = vec![
-        &f.env,
-        symbol_short!("circle").into_val(&f.env),
-        Symbol::new(&f.env, "refund").into_val(&f.env),
-    ];
+    // Count `refund` events (topics `["circle", "refund"]`) emitted by the
+    // circle contract during `cancel`. The SDK exposes recorded events in XDR
+    // form, so match on the second topic symbol.
+    use soroban_sdk::xdr::{ContractEventBody, ScSymbol, ScVal};
+    let refund_marker = ScVal::Symbol(ScSymbol("refund".try_into().unwrap()));
     let mut refunds = 0u32;
-    for (_cid, topics, _data) in f.env.events().all().iter() {
-        if topics == refund_topics {
+    for ev in f
+        .env
+        .events()
+        .all()
+        .filter_by_contract(&f.client.address)
+        .events()
+    {
+        let ContractEventBody::V0(v0) = &ev.body;
+        if v0.topics.last() == Some(&refund_marker) {
             refunds += 1;
         }
     }
