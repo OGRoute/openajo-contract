@@ -34,7 +34,7 @@ stellar contract build
 ```
 
 All four must pass — CI enforces them. With [`just`](https://just.systems)
-installed, `just check` runs fmt, clippy, test and the wasm build in one go
+installed, `just check` runs docs, fmt, clippy, test and the wasm build in one go
 (`just --list` shows the rest, including `just deny` for `cargo deny check
 licenses bans`).
 
@@ -69,7 +69,8 @@ bump the crate version only on an interface change (see **Versioning**).
 - `#![no_std]`; no `unwrap()`/`expect()` outside tests; no floats — all
   amounts are `i128` raw token units.
 - Every public function documents who may call it; every user action calls
-  `require_auth()`.
+  `require_auth()`. `scripts/check-public-docs.sh` fails on a `pub fn` in a
+  crate's `lib.rs` without a `///` comment.
 - Every persistent write extends TTL.
 - Event shapes are the API contract for the app repo's indexer — changing
   topics or data tuples is a breaking change and needs a coordinated issue in

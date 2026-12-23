@@ -8,13 +8,20 @@ data must outlive the ledger's automatic expiry.
 
 ```rust
 enum DataKey {
-    Config,                     // instance   — GlobalConfig (admin, reputation)
+    Config,                     // instance   — GlobalConfig (admin, reputation, fees, caps)
+    PendingAdmin,               // instance   — proposed next admin (two-step transfer)
     Count,                      // instance   — u32, total circles ever created
     Circle(u32),                // persistent — one Circle record
     Members(u32),               // persistent — Vec<Address> in join order
     Member(u32, Address),       // persistent — MemberState (incl. prepaid_cycles, #41)
     Paid(u32, u32, Address),    // persistent — bool, contributed for (circle, cycle, member)
     Invited(u32, Address),      // persistent — bool, creator invited this address (#38)
+    EarlyBonus(u32),          // persistent — early contribution window and bonus rate (#359)
+    BonusPool(Address),       // persistent — available early bonus funds per token (#359)
+    PenaltyEscalation(u32),      // persistent — repeat-miss slash schedule (#358)
+    DefaultStreak(u32, Address), // persistent — consecutive missed contributions (#358)
+    TemplateCount,                 // instance — number of templates ever created (#360)
+    Template(u32),                 // persistent — named circle parameter set (#360)
     Paused,                     // instance — bool, admin has paused new funds (#34)
 }
 ```
@@ -47,9 +54,12 @@ Settlement and `force_skip_cycle` delete the flags, so they do not accumulate.
 
 ```rust
 enum DataKey {
-    Admin,               // instance   — the allow-list manager
-    Reporter(Address),   // persistent — bool, is this contract a reporter
-    Rep(Address),        // persistent — a member's permanent record
+    Admin,                 // instance   — the allow-list manager
+    PendingAdmin,          // instance   — proposed next admin (two-step transfer)
+    RecordTtl,             // instance   — optional u32 TTL override
+    Reporter(Address),     // persistent — bool, is this contract a reporter
+    Rep(Address),          // persistent — legacy member record
+    RepV2(Address),        // persistent — a member's permanent record
 }
 ```
 
