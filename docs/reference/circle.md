@@ -12,10 +12,47 @@ permissionless by design.
 
 Callable once, by anyone. Stores the admin address and the `reputation` contract
 id this instance reports to, and emits a `circle`/`init` event with both. Calling
-it twice reverts with `AlreadyInitialized`.
+it twice reverts with `AlreadyInitialized`. A zero `reputation` address (contract
+or account form) reverts with `BadParams` (#234): settlement reports outcomes to
+that contract, so storing a zero address would only fail mid-settlement.
 
 Deploy wiring calls this immediately after deployment — see
 [Deploy to testnet](../building/deploy.md).
+
+### `set_metrics_interval(interval: u32)` and `get_metrics() -> Metrics` (#345)
+
+Admin only (`set_metrics_interval`): publish a `metrics` event every `interval`
+settlements; `0` (the default) publishes none. `get_metrics` is a free read of
+`{ active_circles, total_circles, settlements, interval }`. See
+[Events](events.md#the-metrics-event-345).
+
+### `set_open_circle_cap(cap)`, `set_fee(fee_bps, fee_recipient)`, `set_min_contribution(amount)`
+
+Admin-only setters. Each requires `config.admin` auth and takes effect on new
+circles and future settlements. `set_fee` reverts `FeeTooHigh` above
+`MAX_FEE_BPS`; `set_min_contribution` reverts `BadParams` for a negative amount.
+
+### `propose_admin(admin, new_admin)`
+
+Admin only: starts a two-step handover. Requires `admin` auth and
+`admin == config.admin`, else `NotAdmin`. Stores `new_admin` in the pending-admin
+slot and emits `propose_admin` with `new_admin`. The stored admin does not change
+until acceptance.
+
+### `accept_admin(new_admin)`
+
+Proposed admin only: completes the handover. Requires `new_admin` auth; reverts
+`NotPendingAdmin` if there is no pending proposal or the caller is not the
+proposed address. Sets `config.admin = new_admin`, clears the pending entry and
+emits `accept_admin` with `new_admin`.
+
+### `upgrade(admin, new_wasm_hash)`
+
+Admin only: replaces this contract's Wasm in place without moving escrowed
+funds. Requires `admin` auth and `admin == config.admin`, else `NotAdmin`. The
+hash must already be uploaded. Emits `upgrade` with `new_wasm_hash` and applies
+the new code when the call succeeds. See [upgrades](../design/upgrades.md) for
+the policy and operator procedure.
 
 ### `set_paused(paused: bool)` and `is_paused() -> bool` (#34)
 
@@ -92,7 +129,9 @@ limit.
 ### `join(circle_id, member)`
 
 Escrows `member`'s deposit and appends them to the join order. Requires `member`
-auth. **Activates the circle automatically** when it reaches `size`.
+auth. **Activates the circle automatically** when it reaches `size`, emitting a
+`circle`/`circle_activated` event with `(circle_id, started_at, member_count)`
+(#233) alongside the legacy bare-id `circle`/`start` event.
 
 Reverts: `NotFound`, `BadStatus` (not `Open`), `AlreadyMember`, `CircleFull`,
 `NotInvited`/`Unauthorized` (invite-only circle, see above), `TooManyDefaults`
@@ -136,7 +175,8 @@ while it is Open. Requires `creator` auth.
 
 ### `leave(circle_id, member)`
 
-A member leaves an `Open` circle and is refunded in full. Requires `member`
+A member leaves an `Open` circle and is refunded in full, and a `leave` event
+`(id, member)` is emitted so an indexer sees the departure. Requires `member`
 auth. The creator may leave only when they are the sole member, which cancels
 the circle exactly as `cancel` does (#37).
 
@@ -204,6 +244,57 @@ exited member is still rejected and an already-paid member reverts
 `contrib_for` event with `(circle_id, payer, member, cycle)` naming both
 addresses. Auto-settle triggers exactly as in `contribute`, with `payer`
 as keeper. Requires `payer` auth only.
+
+### `receive_transfer(token, from, amount, circle_id, member?)` (#342)
+
+The entry point for an incoming token transfer: what a wallet, router or token
+wrapper calls *instead of* a bare `transfer` to the circle, so the contract can
+match the transfer to a circle and a member and credit it in one step.
+
+SEP-41 tokens never call the recipient of a transfer, so a contract cannot react
+to a plain `transfer`, and it must not take a caller's word that one happened.
+This call therefore does not observe a transfer, it performs it: the contract pulls
+`amount` of `token` from `from` (who authorises exactly this call) and credits
+`member`, who defaults to `from`. Nothing is credited that did not arrive.
+
+An unexpected transfer is rejected and moves nothing:
+
+| Case | Error |
+| --- | --- |
+| `token` is not the circle's token | `WrongToken` (29) |
+| `amount` is not exactly one `contribution` | `WrongAmount` (30) |
+| no such circle / not `Active` / not a member / defaulted / exited / already paid / paused | the same errors `contribute` raises |
+
+Emits `contrib` for the credited member (and `contrib_for` when `member`
+differs from `from`) plus `received` with the token and amount. Requires `from`
+auth. Tokens sent to the circle's address with a bare `transfer` are **not**
+observed and **not** credited.
+
+### Anchor deposits (#341)
+
+Lets a member contribute with fiat through a SEP-24 or SEP-31 anchor. The flow,
+and why it is built this way, is in [Anchor deposits](../design/anchor-deposits.md).
+
+| Function | Who | What |
+| --- | --- | --- |
+| `set_anchor(anchor, allowed)` | admin | Allow or remove an anchor. Emits `anchor_set`. |
+| `is_anchor(anchor) -> bool` | anyone | Whether the address is an allowed anchor. |
+| `open_anchor_deposit(anchor, circle_id, member, deposit_ref, timeout_secs)` | the anchor | Record that `member` is paying one contribution through this anchor. `deposit_ref` is the anchor's unique reference (for example the SHA-256 of its SEP-24 transaction id); `timeout_secs` is 60 to 604,800. Holds and moves nothing. Emits `anchor_open`. |
+| `confirm_anchor_deposit(anchor, deposit_ref)` | the same anchor | The fiat completed: pull one `contribution` from the anchor and credit the member, as `contribute_for` does with the anchor as sponsor. Emits `anchor_conf`, `contrib` and `contrib_for`. |
+| `expire_anchor_deposit(deposit_ref)` | anyone | Close a pending deposit whose timeout has passed. Nothing to refund. Emits `anchor_exp`. |
+| `get_anchor_deposit(deposit_ref) -> AnchorDeposit` | anyone | `{ anchor, circle_id, member, amount, opened_at, expires_at, status }`, where `status` is `Pending`, `Confirmed` or `Expired`. |
+
+Errors: `NotAnchor` (31), `AnchorDepositExists` (32), `AnchorDepositNotFound` (33),
+`AnchorDepositClosed` (34), `AnchorDepositExpired` (35), `AnchorDepositNotExpired` (36),
+plus `BadParams` for a timeout out of range and the usual circle and member errors.
+A deposit may be confirmed up to and including the second `expires_at`.
+
+### `expected_contribution(circle_id, member) -> Option<(Address, i128)>` (#342)
+
+View: the token and amount a transfer must carry to be credited to `member`
+right now, or `None` when the circle is not `Active`, the address is not an
+active member, or the member has already paid this cycle. Call it before
+`receive_transfer` to build the transfer.
 
 ### `prepay_contribution(circle_id, member, cycles)` (#41)
 
@@ -289,6 +380,9 @@ sub-invocations under the signer's entry.
 | `settle_if_due(circle_id, keeper)` | nobody — permissionless | none; the invoker only pays the fee |
 | `set_open_circle_cap(cap)` | `config.admin` | `[admin, { contract_fn { this, `set_open_circle_cap`, [cap] } }]` |
 | `set_min_contribution(amount)` | `config.admin` | `[admin, { contract_fn { this, `set_min_contribution`, [amount] } }]` |
+| `propose_admin(admin, new_admin)` | `admin` (must equal `config.admin`) | `[admin, { contract_fn { this, `propose_admin`, [admin, new_admin] } }]` |
+| `accept_admin(new_admin)` | `new_admin` (must be the pending admin) | `[new_admin, { contract_fn { this, `accept_admin`, [new_admin] } }]` |
+| `upgrade(admin, new_wasm_hash)` | `admin` (must equal `config.admin`) | `[admin, { contract_fn { this, `upgrade`, [admin, new_wasm_hash] } }]` |
 | `get_*` views | none — read-only simulations | none |
 
 `settle_cycle` also invokes `reputation::report_completion` /
@@ -315,9 +409,12 @@ indexer.
 | `get_members(circle_id) -> Vec<Address>` | Members in join order, or shuffle order after randomized activation. |
 | `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`, `misses`, `exited`, `prepaid_cycles`. |
 | `get_prepaid_cycles(circle_id, member) -> u32` | Future cycles already funded by `prepay_contribution` (#41). |
+| `get_deposit_remaining(circle_id, member) -> i128` | The member's remaining escrowed deposit (their `deposit_remaining`); `0` for an unknown circle or member. Read-only — does not extend TTL (#235). |
+| `get_circles(start, limit) -> Vec<(u32, Circle)>` | One page of circles by id. Ids are dense (`0 .. total_circles-1`) and cancelled circles stay in the page with status `Cancelled`, so pages are full (`min(limit, 50)`) until the id range ends — a short page means exhausted, never sparse (#236). |
+| `get_circles_paged(start, limit) -> (Vec<(u32, Circle)>, bool)` | As `get_circles`, plus `has_more`: whether more circle ids exist beyond the returned page (#236). |
 | `get_member_contributed(circle_id, member) -> bool` | Whether the member paid in the current cycle; false for unknown circles or non-members. |
 | `get_payout_order(circle_id) -> Vec<Address>` | Full payout queue, including randomized or explicitly configured order; empty for unknown circles. |
-| `cycle_deadline(circle_id) -> u64` | Unix seconds by which the current cycle must settle. |
+| `cycle_deadline(circle_id) -> u64` | Unix seconds by which the current cycle must settle, or `0` when the circle is not `Active` (`Open`, `Completed` or `Cancelled`): no cycle is running, and an `Open` circle has no start time to count from. |
 | `total_circles() -> u32` | Count of circles ever created. Ids are `0 .. total-1`. |
 
 ## Types

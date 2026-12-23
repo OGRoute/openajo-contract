@@ -14,3 +14,11 @@ debug-assertions = false
 panic = "abort"
 codegen-units = 1
 lto = true
+
+# The release build with diagnostic logging switched on. A failed call then
+# leaves a log entry naming the function, circle and address involved (see
+# `circle::errors::fail`). Costs wasm size, so it is for debugging, not
+# deployment: `stellar contract build --profile release-with-logs`.
+[profile.release-with-logs]
+inherits = "release"
+debug-assertions = true

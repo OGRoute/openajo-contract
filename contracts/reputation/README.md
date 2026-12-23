@@ -32,7 +32,40 @@ Sets up the instance. Works once. Auth: none.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `admin` | `Address` | Manages the reporter allow-list and may correct records |
+| `admin` | `Address` | Manages the reporter allow-list, may correct records, transfer admin and upgrade the contract |
+
+#### `propose_admin(admin, new_admin)`
+
+Starts a two-step admin handover. Auth: `admin`, which must be the stored admin.
+Stores `new_admin` as the pending admin and emits `propose_admin`. The stored
+admin does not change until `new_admin` accepts.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | Must be and sign as the stored admin |
+| `new_admin` | `Address` | Proposed next admin |
+
+#### `accept_admin(new_admin)`
+
+Completes a handover. Auth: `new_admin`, which must match the pending proposal
+(else `NotPendingAdmin`). Updates the stored admin, clears the pending entry and
+emits `accept_admin`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `new_admin` | `Address` | The proposed admin, signing to accept |
+
+#### `upgrade(admin, new_wasm_hash)`
+
+Replaces the contract's Wasm in place. Auth: `admin`, which must be the stored
+admin (else `NotAdmin`). The hash must already be uploaded. Emits `upgrade` with
+the hash. Persistent records stay in place. See
+[upgrades](../../docs/design/upgrades.md).
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | Must be and sign as the stored admin |
+| `new_wasm_hash` | `BytesN<32>` | Hash of the uploaded replacement Wasm |
 
 #### `set_reporter(admin, reporter, allowed)`
 
@@ -64,8 +97,14 @@ admin.
 | --- | --- |
 | `report_completion(reporter, member, context)` | Adds one completed circle and records the time |
 | `report_default(reporter, member, context)` | Adds one default and records the time |
+| `batch_report_completion(reporter, members, context)` | The same, for every address in `members`, in one call (#225) |
+| `batch_report_default(reporter, members, context)` | The same, for every address in `members`, in one call (#225) |
 
-Both take the same parameters. Auth: `reporter`.
+All four take the same parameters, with the batch pair taking
+`members: Vec<Address>` where the single pair takes `member: Address`. A batch
+is equivalent to the matching sequence of single calls — same counters, same
+history records, same one event per member — and a repeated address counts
+once per occurrence. An empty `members` records nothing. Auth: `reporter`.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -81,6 +120,8 @@ Anyone can call these.
 | --- | --- | --- |
 | `get_reputation(member) -> Reputation` | `member: Address`: whose record to read | The member's record; all zeroes if there is none |
 | `get_reputations(members) -> Vec<Reputation>` | `members: Vec<Address>`: up to 50 addresses | One record per address, in the same order |
+| `get_history(member, offset, limit) -> Vec<ReputationRecord>` | `member: Address`: whose history to read<br>`offset: u32`: 0-based start<br>`limit: u32`: page size, clamped to 100 | One page of recorded outcomes, oldest first; empty for an unknown member or an offset past the end |
+| `get_history_len(member) -> u32` | `member: Address`: whose history to measure | How many outcomes have been recorded; `0` if there are none |
 | `score(member) -> u32` | `member: Address`: whose score to read | Share of circles completed, in basis points (`0` to `10_000`); `0` if there is no history |
 | `is_reporter(address) -> bool` | `address: Address`: address to check | Whether the address is an allowed reporter |
 | `get_admin() -> Address` | none | The admin |
@@ -90,6 +131,12 @@ Anyone can call these.
 `last_completed_at: Option<u64>` and `last_defaulted_at: Option<u64>`. The times
 are Unix seconds.
 
+`ReputationRecord` has the fields `outcome: Outcome` (`Completed` or
+`Defaulted`), `context: u64` (the reporting circle's id) and `at: u64` (Unix
+seconds). Records are appended by the report entry points only: `correct`
+adjusts the counters in `Reputation` and leaves the history alone, so after a
+correction the two can legitimately disagree.
+
 ## Storage layout
 
 Keys are the variants of `DataKey` in [`src/types.rs`](src/types.rs).
@@ -97,12 +144,15 @@ Keys are the variants of `DataKey` in [`src/types.rs`](src/types.rs).
 | Key | Storage | Value | Purpose |
 | --- | --- | --- | --- |
 | `Admin` | instance | `Address` | The admin |
+| `PendingAdmin` | instance | `Address` | Proposed next admin |
 | `Reporter(address)` | persistent | `bool` | Whether the contract may report |
 | `RepV2(address)` | persistent | `Reputation` | A member's record |
 | `Rep(address)` | persistent | `ReputationV1` | Old record without timestamps; copied to `RepV2` on first read and no longer written |
+| `HistLen(address)` | persistent | `u32` | How many history records the member has; absent means none |
+| `HistRec(address, index)` | persistent | `ReputationRecord` | One recorded outcome, by 0-based insertion index |
 
-Writing or reading a `RepV2` entry extends its lifetime to about 175 days once
-less than about 150 days remain. `Reporter` entries are extended to about 30
+Writing or reading a `RepV2`, `HistLen` or `HistRec` entry extends its lifetime
+to about 175 days once less than about 150 days remain. `Reporter` entries are extended to about 30
 days when set and when an allowed reporter reports.
 
 ## Events
@@ -117,6 +167,9 @@ changing one is a breaking change.
 | `complete` | `(member, context)` | A completed circle is recorded |
 | `default` | `(member, context)` | A default is recorded |
 | `correct` | `(member, before, after, reason_hash)` | The admin corrects a record |
+| `upgrade` | `new_wasm_hash` | The admin replaces the contract Wasm |
+| `propose_admin` | `new_admin` | The admin proposes a new admin |
+| `accept_admin` | `new_admin` | The proposed admin accepts the transfer |
 
 ## Known limitations
 
@@ -130,16 +183,14 @@ The contract is unaudited and deployed to testnet only. See
 - **Reporters are fully trusted.** An allowed reporter can record an outcome for
   any address. The contract does not check that the circle exists.
 - **The admin is fully trusted.** The admin can overwrite any record with
-  `correct`, and cannot be replaced
-  ([#33](https://github.com/OGRoute/openajo-contract/issues/33)).
+  `correct`, transfer admin and upgrade the contract. Put the admin key behind
+  a multisig or account-level timelock.
 - **`score` is a plain ratio.** It ignores the size and age of circles, and gives
   `0` both to a new member and to one who has only defaulted. Use
   `get_reputation` to tell them apart.
 - **Only totals are stored.** Individual outcomes are available from events, not
   from the contract
   ([#226](https://github.com/OGRoute/openajo-contract/issues/226)).
-- **There is no upgrade function**
-  ([#31](https://github.com/OGRoute/openajo-contract/issues/31)).
 - **Anyone can call `initialize` first.** Deploy and initialize together, and
   check the `init` event.
 

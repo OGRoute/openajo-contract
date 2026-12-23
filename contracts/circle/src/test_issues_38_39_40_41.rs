@@ -596,6 +596,17 @@ fn unused_prepaid_cycles_are_refunded_when_the_circle_ends_early() {
                 )
                     .into_val(e)
             ),
+            // #26: a's and b's returned deposits each emit a `refund` event.
+            event(
+                &f,
+                symbol_short!("refund"),
+                (id, a.clone(), DEPOSIT).into_val(e)
+            ),
+            event(
+                &f,
+                symbol_short!("refund"),
+                (id, b.clone(), DEPOSIT).into_val(e)
+            ),
             event(
                 &f,
                 Symbol::new(e, "prepaid_refunded"),

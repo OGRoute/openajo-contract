@@ -2,14 +2,18 @@
 
 extern crate std;
 
-use crate::{errors::Error, types::Reputation, ReputationContract, ReputationContractClient};
+use crate::{
+    errors::Error,
+    types::{Outcome, Reputation, ReputationRecord},
+    ReputationContract, ReputationContractClient,
+};
 use soroban_sdk::{
     symbol_short,
     testutils::{
         storage::Persistent as _, Address as _, AuthorizedFunction, AuthorizedInvocation, Events,
         Ledger,
     },
-    vec, Address, Bytes, Env, IntoVal, Symbol, Val, Vec,
+    vec, Address, Bytes, Env, IntoVal, String, Symbol, Val, Vec,
 };
 
 /// Circle id used as the report context in tests.
@@ -900,6 +904,349 @@ fn set_record_ttl_requires_admin_auth() {
     assert_eq!(auths[0].0, admin);
 }
 
+// ── #225 batch reporting ─────────────────────────────────────────────────────
+
+#[test]
+fn batch_report_completion_records_every_member() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    let c = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    client.batch_report_completion(
+        &reporter,
+        &vec![&env, a.clone(), b.clone(), c.clone()],
+        &CTX,
+    );
+
+    for m in [&a, &b, &c] {
+        let r = client.get_reputation(m);
+        assert_eq!(r.completed, 1, "each member gets one completion");
+        assert_eq!(r.defaulted, 0);
+        assert_eq!(r.last_completed_at, Some(env.ledger().timestamp()));
+    }
+}
+
+#[test]
+fn batch_report_default_records_every_member() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    client.batch_report_default(&reporter, &vec![&env, a.clone(), b.clone()], &CTX);
+
+    for m in [&a, &b] {
+        let r = client.get_reputation(m);
+        assert_eq!(r.defaulted, 1);
+        assert_eq!(r.completed, 0);
+        assert_eq!(r.last_defaulted_at, Some(env.ledger().timestamp()));
+    }
+}
+
+#[test]
+fn batch_matches_a_sequence_of_single_calls() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let batched = Address::generate(&env);
+    let singly = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    client.batch_report_completion(
+        &reporter,
+        &vec![&env, batched.clone(), batched.clone()],
+        &CTX,
+    );
+    client.report_completion(&reporter, &singly, &CTX);
+    client.report_completion(&reporter, &singly, &CTX);
+
+    // A repeated address counts once per occurrence, exactly as the single
+    // entry point would, and the single entry points still work (#225 keeps
+    // them for backward compatibility).
+    assert_eq!(
+        client.get_reputation(&batched),
+        client.get_reputation(&singly)
+    );
+    assert_eq!(client.get_reputation(&batched).completed, 2);
+}
+
+#[test]
+fn empty_batch_records_nothing() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    client.batch_report_completion(&reporter, &Vec::<Address>::new(&env), &CTX);
+    client.batch_report_default(&reporter, &Vec::<Address>::new(&env), &CTX);
+
+    // Each client call is its own simulated transaction, so the buffer holds
+    // only the last one: an empty batch emits nothing at all.
+    let no_events: Vec<(Address, Vec<Val>, Val)> = vec![&env];
+    assert_eq!(env.events().all(), no_events);
+}
+
+#[test]
+fn batch_emits_one_event_per_member() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    client.batch_report_completion(&reporter, &vec![&env, a.clone(), b.clone()], &CTX);
+
+    // The buffer holds only this invocation's events (one per member).
+    let expected = vec![
+        &env,
+        (
+            client.address.clone(),
+            (symbol_short!("rep"), symbol_short!("complete")).into_val(&env),
+            (a.clone(), CTX).into_val(&env),
+        ),
+        (
+            client.address.clone(),
+            (symbol_short!("rep"), symbol_short!("complete")).into_val(&env),
+            (b.clone(), CTX).into_val(&env),
+        ),
+    ];
+    assert_eq!(env.events().all(), expected);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")]
+fn batch_report_completion_rejects_unlisted_reporter() {
+    let (env, client, _) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.batch_report_completion(&reporter, &vec![&env, member], &CTX);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")]
+fn batch_report_default_rejects_unlisted_reporter() {
+    let (env, client, _) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.batch_report_default(&reporter, &vec![&env, member], &CTX);
+}
+
+#[test]
+fn batch_report_requires_reporter_auth() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    client.batch_report_completion(&reporter, &vec![&env, member.clone()], &CTX);
+
+    let auths = env.auths();
+    assert_eq!(auths[0].0, reporter);
+    assert_eq!(
+        auths[0].1.function,
+        AuthorizedFunction::Contract((
+            client.address.clone(),
+            Symbol::new(&env, "batch_report_completion"),
+            (reporter.clone(), vec![&env, member.clone()], CTX,).into_val(&env),
+        ))
+    );
+}
+
+// ── #226 outcome history ─────────────────────────────────────────────────────
+
+#[test]
+fn history_returns_a_single_page_in_insertion_order() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    client.report_completion(&reporter, &member, &1);
+    env.ledger().with_mut(|l| l.timestamp += 60);
+    client.report_default(&reporter, &member, &2);
+    env.ledger().with_mut(|l| l.timestamp += 60);
+    client.report_completion(&reporter, &member, &3);
+    let last = env.ledger().timestamp();
+
+    assert_eq!(client.get_history_len(&member), 3);
+    let history = client.get_history(&member, &0, &100);
+    assert_eq!(history.len(), 3);
+    assert_eq!(
+        history.get_unchecked(0),
+        ReputationRecord {
+            outcome: Outcome::Completed,
+            context: 1,
+            at: last - 120
+        }
+    );
+    assert_eq!(
+        history.get_unchecked(1),
+        ReputationRecord {
+            outcome: Outcome::Defaulted,
+            context: 2,
+            at: last - 60
+        }
+    );
+    assert_eq!(
+        history.get_unchecked(2),
+        ReputationRecord {
+            outcome: Outcome::Completed,
+            context: 3,
+            at: last
+        }
+    );
+}
+
+#[test]
+fn history_pages_with_offset_and_limit() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    for context in 0..5u64 {
+        client.report_completion(&reporter, &member, &context);
+    }
+
+    let first = client.get_history(&member, &0, &2);
+    assert_eq!(first.len(), 2);
+    assert_eq!(first.get_unchecked(0).context, 0);
+    assert_eq!(first.get_unchecked(1).context, 1);
+
+    let second = client.get_history(&member, &2, &2);
+    assert_eq!(second.len(), 2);
+    assert_eq!(second.get_unchecked(0).context, 2);
+    assert_eq!(second.get_unchecked(1).context, 3);
+
+    // Last page is short, and paging past the end is empty rather than an error.
+    let third = client.get_history(&member, &4, &2);
+    assert_eq!(third.len(), 1);
+    assert_eq!(third.get_unchecked(0).context, 4);
+    assert_eq!(client.get_history(&member, &5, &2).len(), 0);
+    assert_eq!(client.get_history(&member, &99, &2).len(), 0);
+    // A limit of 0 returns nothing.
+    assert_eq!(client.get_history(&member, &0, &0).len(), 0);
+}
+
+#[test]
+fn history_page_size_is_capped_at_100() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    for context in 0..105u64 {
+        client.report_completion(&reporter, &member, &context);
+    }
+    assert_eq!(client.get_history_len(&member), 105);
+
+    // An over-sized limit is clamped, not rejected.
+    let page = client.get_history(&member, &0, &u32::MAX);
+    assert_eq!(page.len(), crate::MAX_HISTORY_PAGE);
+    assert_eq!(page.get_unchecked(0).context, 0);
+    assert_eq!(page.get_unchecked(99).context, 99);
+
+    let rest = client.get_history(&member, &100, &100);
+    assert_eq!(rest.len(), 5);
+    assert_eq!(rest.get_unchecked(0).context, 100);
+}
+
+#[test]
+fn history_of_unknown_member_is_empty() {
+    let (env, client, _) = setup();
+    let stranger = Address::generate(&env);
+    assert_eq!(client.get_history_len(&stranger), 0);
+    assert_eq!(client.get_history(&stranger, &0, &100).len(), 0);
+}
+
+#[test]
+fn batch_reports_append_history_for_every_member() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+
+    client.batch_report_completion(&reporter, &vec![&env, a.clone(), b.clone()], &CTX);
+    client.batch_report_default(&reporter, &vec![&env, a.clone()], &CTX);
+
+    assert_eq!(client.get_history_len(&a), 2);
+    assert_eq!(client.get_history_len(&b), 1);
+    let ha = client.get_history(&a, &0, &100);
+    assert_eq!(ha.get_unchecked(0).outcome, Outcome::Completed);
+    assert_eq!(ha.get_unchecked(1).outcome, Outcome::Defaulted);
+    assert_eq!(
+        client.get_history(&b, &0, &100).get_unchecked(0).outcome,
+        Outcome::Completed
+    );
+}
+
+#[test]
+fn reading_history_refreshes_each_record_ttl() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+    client.report_completion(&reporter, &member, &1);
+    client.report_default(&reporter, &member, &2);
+
+    let keys = [
+        crate::types::DataKey::HistRec(member.clone(), 0),
+        crate::types::DataKey::HistRec(member.clone(), 1),
+        crate::types::DataKey::HistLen(member.clone()),
+    ];
+    let initial = env.as_contract(&client.address, || {
+        env.storage().persistent().get_ttl(&keys[0])
+    });
+    assert!(
+        initial >= ttl_helpers::LONG_TTL_EXTEND,
+        "records should start with the long TTL, got {initial}"
+    );
+
+    // Let every entry run down to its last ledger, then read the history.
+    env.ledger().with_mut(|l| l.sequence_number = initial - 1);
+    for key in &keys {
+        let remaining =
+            env.as_contract(&client.address, || env.storage().persistent().get_ttl(key));
+        assert_eq!(remaining, 1, "entry should be one ledger from expiry");
+    }
+    assert_eq!(client.get_history(&member, &0, &100).len(), 2);
+
+    for key in &keys {
+        let refreshed =
+            env.as_contract(&client.address, || env.storage().persistent().get_ttl(key));
+        assert!(
+            refreshed >= ttl_helpers::LONG_TTL_EXTEND,
+            "reading history should refresh the entry, got {refreshed}"
+        );
+    }
+}
+
+#[test]
+fn correct_leaves_history_untouched() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+    client.report_default(&reporter, &member, &CTX);
+
+    client.correct(&member, &1, &0, &Bytes::from_array(&env, &[9u8; 4]));
+
+    // Counters are corrected; the record of what was actually reported stays.
+    assert_eq!(client.get_reputation(&member).completed, 1);
+    assert_eq!(client.get_reputation(&member).defaulted, 0);
+    assert_eq!(client.get_history_len(&member), 1);
+    assert_eq!(
+        client
+            .get_history(&member, &0, &100)
+            .get_unchecked(0)
+            .outcome,
+        Outcome::Defaulted
+    );
+}
+
 #[test]
 fn decay_weights_new_reports_and_corrections_reset_history() {
     let (env, rep, admin) = setup();
@@ -952,4 +1299,195 @@ fn stake_is_locked_slashed_and_returned_to_member() {
     assert_eq!(token.balance(&rep.address), 0);
     assert_eq!(rep.reputation_view(&member).1, 0);
     assert_eq!(rep.get_score(&member), 0);
+}
+
+// ---- #31: admin-gated upgrade ---------------------------------------------
+
+mod v2 {
+    use crate::types::{DataKey, Reputation};
+    use soroban_sdk::{contract, contractimpl, Address, Env, String};
+
+    #[contract]
+    pub struct ReputationV2;
+
+    #[contractimpl]
+    impl ReputationV2 {
+        pub fn version(env: Env) -> String {
+            String::from_str(&env, "reputation-v2")
+        }
+
+        pub fn get_reputation(env: Env, member: Address) -> Reputation {
+            env.storage()
+                .persistent()
+                .get(&DataKey::RepV2(member))
+                .unwrap_or(Reputation {
+                    completed: 0,
+                    defaulted: 0,
+                    last_completed_at: None,
+                    last_defaulted_at: None,
+                })
+        }
+    }
+}
+
+#[test]
+fn upgrade_emits_event_and_keeps_records() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+    client.report_completion(&reporter, &member, &CTX);
+    let before = client.get_reputation(&member);
+
+    let new_wasm_hash = env.upload(v2::ReputationV2);
+    client.upgrade(&admin, &new_wasm_hash);
+
+    let topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        Symbol::new(&env, "upgrade").into_val(&env),
+    ];
+    let expected = vec![
+        &env,
+        (
+            client.address.clone(),
+            topics,
+            new_wasm_hash.clone().into_val(&env),
+        ),
+    ];
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        expected
+    );
+
+    // Calls now dispatch to the second Wasm, and the stored record survived.
+    let upgraded = v2::ReputationV2Client::new(&env, &client.address);
+    assert_eq!(upgraded.version(), String::from_str(&env, "reputation-v2"));
+    assert_eq!(upgraded.get_reputation(&member), before);
+}
+
+#[test]
+#[should_panic]
+fn non_admin_upgrade_panics() {
+    let (env, client, _) = setup();
+    let impostor = Address::generate(&env);
+    let new_wasm_hash = env.upload(v2::ReputationV2);
+
+    // mock_all_auths satisfies require_auth; the stored-admin check must reject.
+    client.upgrade(&impostor, &new_wasm_hash);
+}
+
+#[test]
+fn upgrade_without_admin_auth_fails() {
+    let (env, client, admin) = setup();
+    let new_wasm_hash = env.upload(v2::ReputationV2);
+    env.set_auths(&[]);
+
+    assert!(client.try_upgrade(&admin, &new_wasm_hash).is_err());
+}
+
+// ---- #33: two-step admin transfer -----------------------------------------
+
+#[test]
+fn propose_and_accept_admin_transfers_control() {
+    let (env, client, admin) = setup();
+    let new_admin = Address::generate(&env);
+
+    client.propose_admin(&admin, &new_admin);
+
+    let topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        Symbol::new(&env, "propose_admin").into_val(&env),
+    ];
+    let expected = vec![
+        &env,
+        (
+            client.address.clone(),
+            topics,
+            new_admin.clone().into_val(&env),
+        ),
+    ];
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        expected
+    );
+
+    // The old admin is still in control until acceptance.
+    assert_eq!(client.get_admin(), admin);
+
+    client.accept_admin(&new_admin);
+
+    let topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        Symbol::new(&env, "accept_admin").into_val(&env),
+    ];
+    let expected = vec![
+        &env,
+        (
+            client.address.clone(),
+            topics,
+            new_admin.clone().into_val(&env),
+        ),
+    ];
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        expected
+    );
+    assert_eq!(client.get_admin(), new_admin);
+
+    // The old admin no longer passes the stored-admin check.
+    assert_eq!(
+        client.try_propose_admin(&admin, &admin),
+        Err(Ok(Error::NotAdmin.into()))
+    );
+}
+
+#[test]
+#[should_panic]
+fn non_admin_propose_panics() {
+    let (env, client, _) = setup();
+    let impostor = Address::generate(&env);
+    let new_admin = Address::generate(&env);
+
+    client.propose_admin(&impostor, &new_admin);
+}
+
+#[test]
+fn accept_without_proposal_fails_not_pending() {
+    let (env, client, _) = setup();
+    let stranger = Address::generate(&env);
+
+    assert_eq!(
+        client.try_accept_admin(&stranger),
+        Err(Ok(Error::NotPendingAdmin.into()))
+    );
+}
+
+#[test]
+fn only_proposed_address_can_accept() {
+    let (env, client, admin) = setup();
+    let proposed = Address::generate(&env);
+    let other = Address::generate(&env);
+
+    client.propose_admin(&admin, &proposed);
+    assert_eq!(
+        client.try_accept_admin(&other),
+        Err(Ok(Error::NotPendingAdmin.into()))
+    );
+    assert_eq!(client.get_admin(), admin);
+
+    client.accept_admin(&proposed);
+    assert_eq!(client.get_admin(), proposed);
+}
+
+#[test]
+fn accept_without_auth_fails() {
+    let (env, client, admin) = setup();
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+    env.set_auths(&[]);
+
+    assert!(client.try_accept_admin(&proposed).is_err());
 }

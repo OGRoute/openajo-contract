@@ -107,6 +107,7 @@ fn measure() -> Vec<Cost> {
     f.env.ledger().with_mut(|l| l.timestamp = deadline + 1);
     f.client.settle_cycle(&id, &f.members[0]);
     costs.push(last(&f.env, "settle_cycle"));
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     costs
 }

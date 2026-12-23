@@ -1,4 +1,9 @@
 target/
-corpus/
+# Runtime corpus files stay ignored, except the curated seed inputs
+# committed under corpus/circle_sequence/ (#237 acceptance criteria).
+corpus/*
+!corpus/circle_sequence/
+corpus/circle_sequence/*
+!corpus/circle_sequence/seed_*
 artifacts/
 coverage/

@@ -5,6 +5,8 @@ use soroban_sdk::{contracttype, Address};
 pub enum DataKey {
     /// Admin address — manages the reporter allow-list. Instance storage.
     Admin,
+    /// Proposed next admin awaiting acceptance — instance storage.
+    PendingAdmin,
     /// Configured record TTL in ledgers, applied to reputation records on
     /// write and on read-refresh. Absent = the default long TTL window.
     /// Instance storage.
@@ -15,10 +17,42 @@ pub enum DataKey {
     Rep(Address),
     /// Member reputation with timestamps (v2). Persistent storage.
     RepV2(Address),
+    /// Number of history records written for a member (#226). Absent = 0.
+    /// Persistent storage.
+    HistLen(Address),
+    /// One history record by (member, 0-based index) in insertion order
+    /// (#226). Persistent storage.
+    HistRec(Address, u32),
     Decay,
     Weighted(Address),
     StakeConfig,
     Stake(Address),
+}
+
+/// Which outcome a [`ReputationRecord`] records.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    /// A cleanly completed circle, from `report_completion`.
+    Completed,
+    /// A default, from `report_default`.
+    Defaulted,
+}
+
+/// One recorded outcome, appended on every report so a member's history can
+/// be read back in order instead of only as counters (#226).
+///
+/// `correct` does not append a record: it fixes the aggregate counters in
+/// [`Reputation`], so after a correction the history and the counters can
+/// legitimately disagree.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReputationRecord {
+    pub outcome: Outcome,
+    /// The reporting circle's id (0 when the reporter has none).
+    pub context: u64,
+    /// Ledger timestamp (seconds) when the outcome was reported.
+    pub at: u64,
 }
 
 /// Legacy record shape, kept for in-place migration when `get_reputation` reads
