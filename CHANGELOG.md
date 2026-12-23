@@ -15,6 +15,88 @@ here without a version bump.
 
 ### Added
 
+- CI: a testnet deploy preview per PR (#337), a daily `cargo audit` that opens an issue per new advisory (#338), and a WASM size delta comment (#339).
+- Tests running the circle against both a Stellar Asset Contract and a custom token, and `docs/reference/tokens.md` with the token requirements (#340). No contract change.
+
+### Fixed
+
+- **Interface change (storage layout).** `circle`: `Paid` flags moved from
+  temporary to persistent storage, with a TTL derived from the cycle deadline and
+  grace period (#17). Before, a flag could expire before a long cycle settled,
+  slashing a member who had paid and stranding their contribution. `circle` and
+  `reputation` are now `0.4.0`.
+
+### Changed
+
+- Both contracts define their events with `#[contractevent]` instead of the
+  deprecated `Events::publish` (#12). Topics and data are unchanged; the events
+  now also appear in the contract spec.
+
+### Added
+
+- Reputation 0.4.1 adds configurable recency weights and optional token staking
+  with proportional slashing. Circle shares the version and keeps its existing
+  reputation reader. See the [scoring rules](docs/design/reputation.md).
+
+- **Interface change (0.3.0).** `circle`: admin emergency pause (#34).
+  `set_paused`/`is_paused`; creating, joining, contributing and prepaying revert
+  with the new `Paused (26)`. Leaving, cancelling, expiring and settling are
+  never blocked, so deadlines keep running and missed cycles still slash.
+- **Interface change.** `circle`: optional `join_deadline` on `Circle` and
+  `CircleParams`, with permissionless `expire` refunding an unfilled circle (#35);
+  new `JoinClosed (27)` and `expire` event. Callers building `CircleParams` must
+  now supply the field (`None` keeps the old behaviour).
+- **Interface change.** `circle`: `transfer_creator` (#36), with a `creator`
+  event.
+- `circle`: a creator who is the only member may `leave`, which cancels the
+  circle instead of reverting with `IsCreator` (#37).
+
+- **Interface change.** `circle`: creator-managed invite allow-list for
+  invite-only circles (#38). `invite(circle_id, creator, member)` (creator
+  only, while `Open`) records `DataKey::Invited(circle_id, member)`; an
+  invited address may `join` with no invite code, and the invitation is
+  consumed by joining. New error `NotInvited (24)` for an uninvited join to
+  an invite-only circle with no code hash set (an uninvited join where a code
+  hash *is* set still reverts `Unauthorized`); new `invite` event
+  `(id, creator, member)` and `is_invited` view.
+- **Interface change.** `circle`: optional `max_defaults` reputation gate on
+  `Circle`/`CircleParams` (#39). `None` (the default) imposes no gate — the
+  base layer stays open; `Some(n)` makes `join` read `reputation.get_reputation`
+  and revert `TooManyDefaults (25)` when the joiner's recorded defaults exceed
+  `n`. See `docs/design/reputation.md`.
+- **Interface addition.** `circle`: `contribute_for(circle_id, payer, member)`
+  (#40) — a sponsor authorizes and funds a member's contribution; the member
+  is marked paid and all member checks (defaulted/exited/already-paid) still
+  apply. Emits the usual `contrib` event plus a new `contrib_for` event
+  `(id, payer, member, cycle)`. Additive for existing indexer consumers; the
+  new event needs a linked indexer issue in `openajo-app`.
+- **Interface change.** `circle`: `prepay_contribution(circle_id, member,
+  cycles)` (#41) — escrow several cycles' contributions up front. Prepaid
+  cycles are stored in the new `MemberState.prepaid_cycles` field, applied
+  automatically when their cycle becomes current (settlement counts them as
+  paid), bounded by the cycles the circle has left, and refunded
+  (`prepaid_refunded` event) if the circle completes before they are consumed.
+  New `prepaid` event `(id, member, cycles, amount)` and `get_prepaid_cycles`
+  view.
+
+- **Interface change.** `circle`: `settle_if_due(circle_id, keeper) -> bool`, a
+  permissionless crank for `auto_settle` circles. It settles exactly like
+  `settle_cycle` (same events, same keeper reward) when the cycle is due, and
+  otherwise returns `false` without reverting. `settle_cycle` and
+  `settle_if_due` share one due rule (`settlement::cycle_is_due`). (#232)
+- **Interface change.** `circle`: `MAX_CIRCLE_SIZE = 500`. `create_circle*`
+  reverts `BadParams` for a larger `size`, so one settlement stays within
+  Stellar resource limits. (#231)
+- **Interface change.** `circle`: admin-only `set_min_contribution(amount)` and
+  `GlobalConfig.min_contribution` (default `0`, no floor). `create_circle*`
+  reverts `BadParams` for a `contribution` below it; a negative amount reverts
+  `BadParams`. (#230)
+- **Interface change.** `circle`: `max_misses` on `CircleParams` and `Circle`
+  (`0` = no limit), and `misses` / `exited` on `MemberState`. When a member's
+  misses reach the limit, `settle_cycle` returns the rest of their deposit after
+  that cycle's slash, marks them exited, emits `circle`/`exited` with
+  `(id, member, refund)` and reports a default. New error `Exited (19)`. (#229)
+
 - `reputation`: `get_reputations(members: Vec<Address>) -> Vec<Reputation>` — batch
   view that returns reputations in the same order as the input, filling unknown
   addresses with zeroes. Capped at 50 members; exceeding the cap returns `Error::BatchTooLarge`.
@@ -32,6 +114,12 @@ here without a version bump.
 - `circle`: the one-hour minimum cycle length is the public constant
   `MIN_PERIOD_SECS` instead of a literal in `create_circle`'s validation. The
   value (`3600`) and the interface are unchanged.
+- `circle`: the `DataKey` enum lives in `storage.rs` instead of `types.rs`. The
+  stored keys are unchanged.
+- Documentation: `contracts/circle` and `contracts/reputation` each have a
+  `README.md`, every error variant says which functions raise it, and the
+  `circle` crate docs explain deposit and slash accounting with a worked
+  example that a test runs.
 - `circle`: `leave` drops the member with `first_index_of` and `remove`
   instead of rebuilding the members vector. Join order, and so payout order, is
   unchanged.
@@ -55,6 +143,16 @@ here without a version bump.
   the deadline, settles at deadline + 1.
 - `circle` lifecycle tests for a minimum-size (2-member) circle and a
   zero-deposit circle where a missed contribution defaults immediately.
+- `circle` tests for a future `start_at`: `settle_cycle` reverts before the
+  scheduled start, an unpaid cycle settles only after `start_at + period_secs`,
+  and a fully paid one settles at exactly `start_at + period_secs`.
+- `circle` tests pinning the `grace_secs` boundary at `deadline`,
+  `deadline + 1`, `deadline + grace_secs` and `deadline + grace_secs + 1`.
+- `circle` tests running two circle instances against one `reputation`
+  contract: records add up across instances, each outcome's `context` is the
+  reporting circle's id, and revoking one instance leaves the other reporting.
+- CI fails when `circle.wasm` or `reputation.wasm` exceeds `MAX_WASM_BYTES`
+  (25 KiB), a hard ceiling above the per-contract budgets.
 
 ### Changed
 

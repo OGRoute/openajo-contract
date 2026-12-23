@@ -23,8 +23,14 @@ map against these numbers.
 | 9 | `Defaulted` | The member has defaulted and cannot contribute |
 | 10 | `NotDue` | `settle_cycle` called before the cycle is due |
 | 11 | `IsCreator` | The creator tried to `leave` or `remove_member` themselves (must `cancel`) |
-| 12 | `BadParams` | Invalid `create_circle` parameters |
+| 12 | `BadParams` | Invalid `create_circle` parameters (including `size > MAX_CIRCLE_SIZE`, metadata over the UTF-8 byte limit, or `contribution` below `config.min_contribution`), or a negative `set_min_contribution` amount |
 | 13 | `NotCreator` | A non-creator tried a creator-only action |
+| 19 | `Exited` | The member was exited after reaching the circle's `max_misses` and cannot contribute or hold a payout position |
+| 23 | `Unauthorized` | `join_circle` used a missing or incorrect invite code for an invite-only circle |
+| 24 | `NotInvited` | `join` by an address the creator has not invited, on an invite-only circle with no invite code set (#38) |
+| 25 | `TooManyDefaults` | `join` by an address whose recorded defaults exceed the circle's `max_defaults` gate (#39) |
+| 26 | `Paused` | Creating, joining, contributing or prepaying while the admin has the contract paused (#34) |
+| 27 | `JoinClosed` | `join` after the circle's `join_deadline` (#35) |
 
 ## `reputation`
 

@@ -1,31 +1,4 @@
-use soroban_sdk::{contracttype, Address, BytesN};
-
-#[contracttype]
-#[derive(Clone)]
-pub enum DataKey {
-    /// GlobalConfig — instance storage.
-    Config,
-    /// u32 total circles ever created — instance storage.
-    Count,
-    /// Circle by id — persistent storage.
-    Circle(u32),
-    /// Vec<Address> members in join order — persistent storage.
-    Members(u32),
-    /// MemberState by (circle, address) — persistent storage.
-    Member(u32, Address),
-    /// bool contributed for (circle, cycle, address) — temporary storage.
-    Paid(u32, u32, Address),
-    /// u32 count of Open circles for a creator — persistent storage.
-    OpenCircles(Address),
-    /// Vec<Address> custom payout order set by creator — persistent storage.
-    PayoutOrder(u32),
-    /// bool re-entrancy guard for settle_cycle — instance storage.
-    Settling(u32),
-    /// bool: delegate (Address) is approved to contribute on behalf of member (Address) in circle (u32).
-    DelegateApproval(u32, Address, Address),
-    /// MemberStats by address — persistent storage.
-    MemberStats(Address),
-}
+use soroban_sdk::{contracttype, Address, Bytes, BytesN};
 
 #[contracttype]
 #[derive(Clone)]
@@ -40,6 +13,19 @@ pub struct GlobalConfig {
     /// Fraction of a member's payout sent to their referrer, in basis points.
     /// 0 = referral program disabled.
     pub referral_bps: u32,
+    /// Smallest `contribution` `create_circle` accepts, raw token units.
+    /// 0 = no floor (the initialization default). Set by the admin with
+    /// `set_min_contribution`.
+    pub min_contribution: i128,
+    /// Flat protocol fee charged to the creator on every `create_circle`,
+    /// in raw units of `creation_fee_token` (#217). 0 = no fee (the
+    /// initialization default): creation transfers nothing. Set by the
+    /// admin with `set_creation_fee`.
+    pub creation_fee: i128,
+    /// Token the flat `creation_fee` is denominated in (#217). `None`
+    /// until the admin configures a fee with `set_creation_fee`; only
+    /// meaningful while `creation_fee > 0`.
+    pub creation_fee_token: Option<Address>,
 }
 
 /// The lifecycle state of a circle.
@@ -76,9 +62,13 @@ pub struct GlobalConfig {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircleStatus {
+    /// Circle created, waiting for members to join. Deposit is held.
     Open,
+    /// All seats filled; contributions and settlements are live.
     Active,
+    /// Every seat has been settled (received or forfeited). Deposits returned.
     Completed,
+    /// Creator cancelled before activation. Deposits refunded.
     Cancelled,
     /// Every remaining active member defaulted in a single cycle. The circle
     /// is paused until an admin calls `resume_circle` after the 24 h time-lock.
@@ -127,6 +117,38 @@ pub struct Circle {
     /// Fraction of the slashed amount paid to the settlement caller as a
     /// keeper incentive, expressed in basis points (100 = 1 %). 0 disables.
     pub keeper_reward_bps: u32,
+    /// Missed cycles after which a member is exited from the circle by
+    /// `settle_cycle`, with what is left of their deposit returned. 0 means
+    /// no limit: a member stays until their deposit can no longer cover a
+    /// miss, then defaults.
+    pub max_misses: u32,
+    /// Minimum reputation score (0–100) a member must have to `join`. `None`
+    /// imposes no gate, so anyone may join. Checked against the `reputation`
+    /// contract's `get_score` at join time (#263).
+    pub min_score: Option<u32>,
+    /// Maximum number of recorded defaults (`reputation.defaulted`) a member
+    /// may have to `join`. `None` imposes no gate, so anyone may join — the
+    /// base layer stays open (#39). `Some(0)` refuses any address with a
+    /// prior default. Checked against the `reputation` contract's
+    /// `get_reputation` at join time; the creator is never checked.
+    pub max_defaults: Option<u32>,
+    /// Human-readable UTF-8 name, limited to 64 bytes.
+    pub name: Bytes,
+    /// Optional human-readable UTF-8 description, limited to 256 bytes.
+    pub description: Option<Bytes>,
+    /// Whether joining requires a valid invite code.
+    pub invite_only: bool,
+    /// SHA-256 hash of the current invite code, when one has been set.
+    pub invite_hash: Option<BytesN<32>>,
+    /// Contributions already escrowed for cycles the admin skipped with
+    /// `force_skip_cycle` (#224), raw token units. Added to the next
+    /// settled cycle's pot so skipping a payout does not strand funds or
+    /// lose member contributions. 0 unless a cycle was skipped.
+    pub carried_pot: i128,
+    /// Last ledger timestamp (inclusive) at which the circle accepts joins
+    /// (#35). After it, anyone may `expire` a circle that is still `Open`.
+    /// `None` = no deadline. Set at creation through `CircleParams`.
+    pub join_deadline: Option<u64>,
     /// Cached full pot size for a cycle with no defaults. Updated on default.
     pub pot_per_cycle: i128,
     /// Ledger timestamp when the circle entered `Stalled` status due to a
@@ -147,6 +169,23 @@ pub struct CircleParams {
     pub deposit: i128,
     pub size: u32,
     pub period_secs: u64,
+    /// See [`Circle::max_misses`]. 0 = no limit.
+    pub max_misses: u32,
+    /// Minimum reputation score (0–100) required to join; `None` = open to all.
+    /// See [`Circle::min_score`] (#263).
+    pub min_score: Option<u32>,
+    /// Maximum recorded defaults required to join; `None` = open to all.
+    /// See [`Circle::max_defaults`] (#39).
+    pub max_defaults: Option<u32>,
+    /// Human-readable UTF-8 name, limited to 64 bytes.
+    pub name: Bytes,
+    /// Optional human-readable UTF-8 description, limited to 256 bytes.
+    pub description: Option<Bytes>,
+    /// When true, joining requires an invite code set by the creator.
+    pub invite_only: bool,
+    /// See [`Circle::join_deadline`] (#35). Must be in the future. `None` = no
+    /// deadline.
+    pub join_deadline: Option<u64>,
 }
 
 #[contracttype]
@@ -155,8 +194,41 @@ pub struct MemberState {
     pub deposit_remaining: i128,
     pub received: bool,
     pub defaulted: bool,
+    /// Cycles this member has failed to contribute to by settlement.
+    pub misses: u32,
+    /// Set when the member reached the circle's `max_misses` and was exited
+    /// by `settle_cycle`. An exited member is out of the rotation like a
+    /// defaulted one, but had what was left of their deposit returned.
+    pub exited: bool,
+    /// Future cycles after the current one whose contribution this member
+    /// has already escrowed via `prepay_contribution` (#41). One prepaid
+    /// cycle is consumed when its cycle becomes current (the member then
+    /// counts as paid for it, exactly as if they had called `contribute`
+    /// in that cycle's window), so between cycles this only ever counts
+    /// cycles strictly after `current_cycle` — plus, transiently inside
+    /// `prepay_contribution` itself, the current cycle before it is marked
+    /// paid. Escrow held for a circle is therefore the sum of
+    /// `deposit_remaining` plus `prepaid_cycles * contribution` over its
+    /// members, plus contributions already collected for the unsettled
+    /// current cycle. Whatever is left when a circle completes early is
+    /// refunded at completion.
+    pub prepaid_cycles: u32,
     /// Optional referrer address stored at join time for referral payouts.
     pub referrer: Option<Address>,
+}
+
+/// Mirror of the `reputation` contract's `Reputation` record, returned by
+/// its `get_reputation` view. Duplicated here because `circle` talks to
+/// `reputation` through a minimal client interface (see `ReputationIface`
+/// in `lib.rs`) rather than depending on that crate; the fields, order and
+/// types must match exactly for the cross-contract call to decode (#39).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReputationRecord {
+    pub completed: u32,
+    pub defaulted: u32,
+    pub last_completed_at: Option<u64>,
+    pub last_defaulted_at: Option<u64>,
 }
 
 impl MemberState {
@@ -166,6 +238,9 @@ impl MemberState {
             deposit_remaining: deposit,
             received: false,
             defaulted: false,
+            misses: 0,
+            exited: false,
+            prepaid_cycles: 0,
             referrer: None,
         }
     }
@@ -175,8 +250,17 @@ impl MemberState {
             deposit_remaining: deposit,
             received: false,
             defaulted: false,
+            misses: 0,
+            exited: false,
+            prepaid_cycles: 0,
             referrer: Some(referrer),
         }
+    }
+
+    /// Still in the rotation: neither defaulted nor exited. Only active
+    /// members contribute, are slashed, or receive the pot.
+    pub fn is_active(&self) -> bool {
+        !self.defaulted && !self.exited
     }
 }
 

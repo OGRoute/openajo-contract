@@ -4,11 +4,11 @@
 //! Each test module imports from here instead of reaching into another
 //! test module.
 
-use crate::{CircleContract, CircleContractClient};
+use crate::{types::CircleParams, CircleContract, CircleContractClient};
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
-    Address, BytesN, Env,
+    Address, Bytes, Env,
 };
 
 pub(crate) const CONTRIB: i128 = 100;
@@ -61,6 +61,24 @@ pub(crate) fn setup<'a>() -> Fixture<'a> {
     }
 }
 
+/// Arguments for `create_circle_with_params` using the fixture defaults.
+pub(crate) fn params(env: &Env, token: &Address, size: u32) -> CircleParams {
+    CircleParams {
+        token: token.clone(),
+        contribution: CONTRIB,
+        deposit: DEPOSIT,
+        size,
+        period_secs: PERIOD,
+        max_misses: 0,
+        min_score: None,
+        max_defaults: None,
+        name: Bytes::new(env),
+        description: None,
+        invite_only: false,
+        join_deadline: None,
+    }
+}
+
 pub(crate) fn create_full_circle(f: &Fixture) -> u32 {
     let [a, b, c] = &f.members;
     let id = f.client.create_circle(
@@ -70,8 +88,8 @@ pub(crate) fn create_full_circle(f: &Fixture) -> u32 {
         &DEPOSIT,
         &3,
         &PERIOD,
-        &None::<BytesN<32>>,
-        &0u64,
+        &None,
+        &0,
         &false,
         &false,
         &0u32,
@@ -93,8 +111,6 @@ pub(crate) fn funded_member(f: &Fixture) -> Address {
     StellarAssetClient::new(&f.env, &f.token.address).mint(&m, &1_000);
     m
 }
-
-// ---- Happy path -----------------------------------------------------------
 
 /// A fixture with a caller-chosen number of members, for generated scenarios.
 pub(crate) struct SizedFixture<'a> {

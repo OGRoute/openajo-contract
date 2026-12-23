@@ -2,7 +2,9 @@
 
 extern crate std;
 
-use crate::test::{advance_past_deadline, create_full_circle, setup, CONTRIB, DEPOSIT, PERIOD};
+use crate::test_utils::{
+    advance_past_deadline, create_full_circle, setup, CONTRIB, DEPOSIT, PERIOD,
+};
 use soroban_sdk::BytesN;
 
 // ---- get_unpaid ------------------------------------------------------------
@@ -53,7 +55,7 @@ fn get_unpaid_excludes_defaulted_members() {
         f.client.contribute(&id, a);
         f.client.contribute(&id, b);
         advance_past_deadline(&f, id);
-        f.client.settle_cycle(&id);
+        f.client.settle_cycle(&id, &f.members[0]);
     }
     assert!(f.client.get_member(&id, c).defaulted);
     // c is defaulted: it must not appear in the unpaid list for cycle 2.
@@ -83,13 +85,13 @@ fn next_recipient_advances_in_join_order() {
     for m in f.members.iter() {
         f.client.contribute(&id, m);
     }
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert_eq!(f.client.next_recipient(&id), Some(b.clone()));
     // Settle cycle 1: b receives.
     for m in f.members.iter() {
         f.client.contribute(&id, m);
     }
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert_eq!(f.client.next_recipient(&id), Some(c.clone()));
 }
 
@@ -107,7 +109,7 @@ fn next_recipient_skips_defaulted_members() {
     f.client.contribute(&id, a);
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     // a received the pot; b defaulted without receiving.
     assert!(f.client.get_member(&id, a).received);
     assert!(f.client.get_member(&id, b).defaulted);
@@ -124,7 +126,7 @@ fn next_recipient_is_none_when_all_active_members_received() {
         for m in f.members.iter() {
             f.client.contribute(&id, m);
         }
-        f.client.settle_cycle(&id);
+        f.client.settle_cycle(&id, &f.members[0]);
     }
     // Circle completed; every member has received.
     assert_eq!(f.client.next_recipient(&id), None);
@@ -182,7 +184,7 @@ fn is_due_false_for_completed_circle() {
         for m in f.members.iter() {
             f.client.contribute(&id, m);
         }
-        f.client.settle_cycle(&id);
+        f.client.settle_cycle(&id, &f.members[0]);
     }
     // Well past the last deadline, but Completed is not Active.
     advance_past_deadline(&f, id);
@@ -193,16 +195,29 @@ fn is_due_false_for_completed_circle() {
 fn is_due_ignores_defaulted_members_when_all_active_paid() {
     let f = setup();
     let [a, b, c] = &f.members;
-    let id = create_full_circle(&f);
-    // Default c over two missed cycles.
-    for _ in 0..2 {
-        f.client.contribute(&id, a);
-        f.client.contribute(&id, b);
-        advance_past_deadline(&f, id);
-        f.client.settle_cycle(&id);
-    }
+    // Deposit 50 < contribution, so c defaults on its first miss while the
+    // circle still has b left to pay.
+    let id = f.client.create_circle(
+        a,
+        &f.token.address,
+        &CONTRIB,
+        &50,
+        &3,
+        &PERIOD,
+        &None,
+        &0,
+        &false,
+        &false,
+        &0,
+    );
+    f.client.join(&id, b);
+    f.client.join(&id, c);
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert!(f.client.get_member(&id, c).defaulted);
-    // Cycle 2: only a and b are active. Both pay → due before the deadline.
+    // Cycle 1: only a and b are active. Both pay → due before the deadline.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     assert!(f.client.is_due(&id));
@@ -261,7 +276,7 @@ fn pot_preview_partial_deposit_slash() {
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert_eq!(
         f.client.get_member(&id, c).deposit_remaining,
         DEPOSIT - CONTRIB
@@ -276,18 +291,31 @@ fn pot_preview_partial_deposit_slash() {
 fn pot_preview_excludes_defaulted_members() {
     let f = setup();
     let [a, b, c] = &f.members;
-    let id = create_full_circle(&f);
-    // Default c over two missed cycles.
-    for _ in 0..2 {
-        f.client.contribute(&id, a);
-        f.client.contribute(&id, b);
-        advance_past_deadline(&f, id);
-        f.client.settle_cycle(&id);
-    }
+    // Deposit 50 < contribution, so c defaults on its first miss while the
+    // circle still has b left to pay.
+    let id = f.client.create_circle(
+        a,
+        &f.token.address,
+        &CONTRIB,
+        &50,
+        &3,
+        &PERIOD,
+        &None,
+        &0,
+        &false,
+        &false,
+        &0,
+    );
+    f.client.join(&id, b);
+    f.client.join(&id, c);
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert!(f.client.get_member(&id, c).defaulted);
-    // Cycle 2: neither a nor b has paid yet; c is excluded.
-    // pot_preview = min(150, 100) [a] + min(150, 100) [b] = 200.
-    assert_eq!(f.client.pot_preview(&id), 2 * CONTRIB);
+    // Cycle 1: neither a nor b has paid yet; c is excluded.
+    // pot_preview = min(50, 100) [a] + min(50, 100) [b] = 100.
+    assert_eq!(f.client.pot_preview(&id), 100);
 }
 
 #[test]
@@ -303,13 +331,152 @@ fn pot_preview_zero_when_no_active_members_remain() {
     f.client.join(&id, c);
     // Cycle 0: nobody pays. All three default at the deadline.
     advance_past_deadline(&f, id);
-    f.client.settle_cycle(&id);
+    f.client.settle_cycle(&id, &f.members[0]);
     // All defaulted; contract holds nothing.
     assert!(f.client.get_member(&id, a).defaulted);
     assert!(f.client.get_member(&id, b).defaulted);
     assert!(f.client.get_member(&id, c).defaulted);
     // pot_preview on the now-completed circle returns 0.
     assert_eq!(f.client.pot_preview(&id), 0);
+}
+
+// ---- get_member_stats (#273) -----------------------------------------------
+
+#[test]
+fn member_stats_zero_before_any_circle() {
+    let f = setup();
+    let [a, _b, _c] = &f.members;
+    let stats = f.client.get_member_stats(a);
+    assert_eq!(stats.circles_joined, 0);
+    assert_eq!(stats.circles_completed, 0);
+    assert_eq!(stats.circles_defaulted, 0);
+}
+
+#[test]
+fn member_stats_joined_increments_on_create_and_join() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    // a creates (and joins) the circle; b and c join explicitly.
+    let _id = create_full_circle(&f);
+    assert_eq!(f.client.get_member_stats(a).circles_joined, 1);
+    assert_eq!(f.client.get_member_stats(b).circles_joined, 1);
+    assert_eq!(f.client.get_member_stats(c).circles_joined, 1);
+}
+
+#[test]
+fn member_stats_completed_increments_when_circle_completes() {
+    use crate::test_utils::{setup_sized, advance_past_deadline_sized};
+    // 2-member circle completes in 2 cycles.
+    let f = setup_sized(2, 1_000);
+    let a = &f.members[0];
+    let b = &f.members[1];
+    let id = f.client.create_circle(
+        a, &f.token.address, &100, &150, &2, &PERIOD,
+        &None::<BytesN<32>>, &0u64, &false, &false, &0u32,
+    );
+    f.client.join(&id, b);
+    // Cycle 0: both contribute.
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    advance_past_deadline_sized(&f, id);
+    f.client.settle_cycle(&id, a);
+    // Cycle 1: both contribute.
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    advance_past_deadline_sized(&f, id);
+    f.client.settle_cycle(&id, a);
+    // Circle should now be Completed.
+    assert_eq!(f.client.get_member_stats(a).circles_completed, 1);
+    assert_eq!(f.client.get_member_stats(a).circles_defaulted, 0);
+    assert_eq!(f.client.get_member_stats(b).circles_completed, 1);
+    assert_eq!(f.client.get_member_stats(b).circles_defaulted, 0);
+}
+
+#[test]
+fn member_stats_defaulted_increments_when_member_defaults() {
+    // Use a zero-deposit circle so the first miss is an instant default.
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let id = f.client.create_circle(
+        a, &f.token.address, &CONTRIB, &0, &3, &PERIOD,
+        &None::<BytesN<32>>, &0u64, &false, &false, &0u32,
+    );
+    f.client.join(&id, b);
+    f.client.join(&id, c);
+    // Only a contributes; b and c miss and default at the deadline.
+    f.client.contribute(&id, a);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, a);
+    assert_eq!(f.client.get_member_stats(b).circles_defaulted, 1);
+    assert_eq!(f.client.get_member_stats(c).circles_defaulted, 1);
+    assert_eq!(f.client.get_member_stats(a).circles_defaulted, 0);
+}
+
+#[test]
+fn member_stats_accumulate_across_multiple_circles() {
+    use crate::test_utils::{setup_sized, advance_past_deadline_sized};
+    // Both members join 3 separate 2-member circles and complete them all.
+    let f = setup_sized(2, 10_000);
+    let a = &f.members[0];
+    let b = &f.members[1];
+    for _ in 0..3 {
+        let id = f.client.create_circle(
+            a, &f.token.address, &100, &150, &2, &PERIOD,
+            &None::<BytesN<32>>, &0u64, &false, &false, &0u32,
+        );
+        f.client.join(&id, b);
+        for _ in 0..2 {
+            f.client.contribute(&id, a);
+            f.client.contribute(&id, b);
+            advance_past_deadline_sized(&f, id);
+            f.client.settle_cycle(&id, a);
+        }
+    }
+    let stats_a = f.client.get_member_stats(a);
+    assert_eq!(stats_a.circles_joined, 3);
+    assert_eq!(stats_a.circles_completed, 3);
+    assert_eq!(stats_a.circles_defaulted, 0);
+    let stats_b = f.client.get_member_stats(b);
+    assert_eq!(stats_b.circles_joined, 3);
+    assert_eq!(stats_b.circles_completed, 3);
+    assert_eq!(stats_b.circles_defaulted, 0);
+}
+
+// ---- randomize_order distribution (#271) ------------------------------------
+
+#[test]
+fn randomize_order_covers_all_positions() {
+    // Activate the same 3-member circle 30 times (each in a fresh env so the
+    // PRNG gets a different seed each run). Every position (0, 1, 2) must
+    // appear at least once in slot 0, proving the shuffle is not biased toward
+    // the creator always landing first.
+    use crate::test_utils::setup_sized;
+    let mut pos0_seen = [false; 3];
+    for _trial in 0..30 {
+        let f = setup_sized(3, 1_000);
+        let a = f.members[0].clone();
+        let b = f.members[1].clone();
+        let c = f.members[2].clone();
+        let id = f.client.create_circle(
+            &a, &f.token.address, &100, &150, &3, &PERIOD,
+            &None::<BytesN<32>>, &0u64, &false, &true, &0u32,
+        );
+        f.client.join(&id, &b);
+        f.client.join(&id, &c); // last join triggers shuffle
+        let shuffled = f.client.get_members(&id);
+        let first = shuffled.get(0).unwrap();
+        for (i, orig) in [&a, &b, &c].iter().enumerate() {
+            if first == **orig {
+                pos0_seen[i] = true;
+            }
+        }
+    }
+    // All three members must have appeared in position 0 at least once.
+    assert!(
+        pos0_seen[0] && pos0_seen[1] && pos0_seen[2],
+        "randomize_order appears biased: pos0_seen={pos0_seen:?}",
+    );
+}
 }
 
 // ---- get_member_stats (#273) -----------------------------------------------

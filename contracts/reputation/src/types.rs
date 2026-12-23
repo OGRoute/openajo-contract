@@ -5,12 +5,20 @@ use soroban_sdk::{contracttype, Address};
 pub enum DataKey {
     /// Admin address — manages the reporter allow-list. Instance storage.
     Admin,
+    /// Configured record TTL in ledgers, applied to reputation records on
+    /// write and on read-refresh. Absent = the default long TTL window.
+    /// Instance storage.
+    RecordTtl,
     /// Contracts allowed to report outcomes. Persistent storage.
     Reporter(Address),
     /// Legacy member reputation (v1, no timestamps). Persistent storage.
     Rep(Address),
     /// Member reputation with timestamps (v2). Persistent storage.
     RepV2(Address),
+    Decay,
+    Weighted(Address),
+    StakeConfig,
+    Stake(Address),
 }
 
 /// Legacy record shape, kept for in-place migration when `get_reputation` reads

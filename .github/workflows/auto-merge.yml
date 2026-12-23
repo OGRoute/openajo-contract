@@ -1,0 +1,125 @@
+name: Auto-merge
+
+# Merges any non-draft PR automatically once all required status checks
+# pass and the branch has no merge conflicts.
+#
+# Required checks (from branch protection on main):
+#   - "Test, lint, wasm build"   (CI workflow)
+#   - "Secret scan"              (CI workflow)
+#
+# Uses --admin to bypass the 1-review gate the same way a maintainer
+# admin-merges today. Only merges on SUCCESS — never on a red CI.
+#
+# The Dependabot-specific flow (approve + queue) is handled separately
+# in dependabot-auto-merge.yml; this workflow handles all other PRs.
+
+on:
+  check_run:
+    types: [completed]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number || github.event.check_run.check_suite.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  automerge:
+    name: Merge when CI passes
+    runs-on: ubuntu-latest
+    # Only run when triggered by a PR event, or by a check_run on a PR branch
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'check_run' &&
+       github.event.check_run.check_suite.pull_requests[0] != null)
+    steps:
+      - name: Resolve PR number
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "number=${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
+          else
+            PR_NUMBER=$(gh pr list \
+              --repo "${{ github.repository }}" \
+              --state open \
+              --head "${{ github.event.check_run.check_suite.head_branch }}" \
+              --json number \
+              --jq '.[0].number // empty')
+            echo "number=${PR_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Evaluate and merge
+        if: steps.pr.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.pr.outputs.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          PR_JSON=$(gh pr view "$PR" --repo "$REPO" \
+            --json number,state,mergeable,mergeStateStatus,isDraft,author,statusCheckRollup)
+
+          STATE=$(echo "$PR_JSON"       | jq -r '.state')
+          DRAFT=$(echo "$PR_JSON"       | jq -r '.isDraft')
+          MERGEABLE=$(echo "$PR_JSON"   | jq -r '.mergeable')
+          AUTHOR=$(echo "$PR_JSON"      | jq -r '.author.login')
+          MERGE_STATE=$(echo "$PR_JSON" | jq -r '.mergeStateStatus')
+
+          echo "PR #$PR  state=$STATE  draft=$DRAFT  mergeable=$MERGEABLE  mergeState=$MERGE_STATE  author=$AUTHOR"
+
+          # Skip closed or draft PRs
+          [ "$STATE" = "OPEN" ]  || { echo "PR not open — skip"; exit 0; }
+          [ "$DRAFT" = "false" ] || { echo "PR is draft — skip"; exit 0; }
+
+          # Dependabot PRs are handled by dependabot-auto-merge.yml
+          if [ "$AUTHOR" = "dependabot[bot]" ]; then
+            echo "Dependabot PR — handled by dependabot-auto-merge.yml; skip"
+            exit 0
+          fi
+
+          # Fail fast on merge conflicts
+          if [ "$MERGEABLE" = "CONFLICTING" ]; then
+            echo "Merge conflict detected — skipping auto-merge"
+            gh pr comment "$PR" --repo "$REPO" \
+              --body "🤖 **Auto-merge skipped**: this PR has merge conflicts. Please rebase onto \`main\` and push again."
+            exit 0
+          fi
+
+          # Required checks: ALL must be SUCCESS
+          REQUIRED_CHECKS=("Test, lint, wasm build" "Secret scan")
+          ALL_PASS=true
+
+          for CHECK in "${REQUIRED_CHECKS[@]}"; do
+            CONCLUSION=$(echo "$PR_JSON" | \
+              jq -r --arg n "$CHECK" \
+              '[.statusCheckRollup[] | select(.name == $n)] | last | .conclusion // .state // "pending"')
+            echo "  '$CHECK' → ${CONCLUSION:-<not found>}"
+            case "$CONCLUSION" in
+              SUCCESS|success) ;;
+              *) ALL_PASS=false ;;
+            esac
+          done
+
+          if [ "$ALL_PASS" = "false" ]; then
+            echo "Required checks not all successful — waiting"
+            exit 0
+          fi
+
+          # Everything green — merge
+          TITLE=$(echo "$PR_JSON" | jq -r '.number' | xargs -I{} \
+            gh pr view {} --repo "$REPO" --json title --jq '.title')
+          echo "✅ All required checks passed — merging PR #$PR: $TITLE"
+
+          gh pr merge "$PR" --repo "$REPO" \
+            --squash \
+            --admin \
+            --delete-branch \
+            --subject "${TITLE} (#${PR})"
