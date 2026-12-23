@@ -60,7 +60,7 @@ fn third_party_keeper_receives_reward_from_slashes_before_recipient() {
     let pot = 3 * CONTRIB; // 300
     let keeper_reward = slash * 500 / 10_000; // 5
     let fee = (pot - keeper_reward) * 200 / 10_000; // 5
-    // Keeper is a third party — neither creator nor any member.
+                                                    // Keeper is a third party — neither creator nor any member.
     assert_ne!(&keeper, a);
     assert_eq!(f.token.balance(&keeper), keeper_reward);
     // Recipient receives pot minus keeper reward minus protocol fee.
