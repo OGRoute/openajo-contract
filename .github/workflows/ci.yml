@@ -78,6 +78,21 @@ jobs:
           test -f target/wasm32v1-none/release/reputation.wasm
           test -f target/wasm32v1-none/release/circle.wasm
 
+      - name: Enforce max wasm size (${{ env.MAX_WASM_BYTES }} bytes per contract)
+        run: |
+          status=0
+          for name in circle reputation; do
+            wasm="target/wasm32v1-none/release/${name}.wasm"
+            size=$(wc -c < "$wasm")
+            if [ "$size" -gt "$MAX_WASM_BYTES" ]; then
+              echo "::error file=${wasm}::$(basename "$wasm") is ${size} bytes, over the ${MAX_WASM_BYTES}-byte ceiling"
+              status=1
+            else
+              echo "$(basename "$wasm"): ${size} bytes (ceiling ${MAX_WASM_BYTES})"
+            fi
+          done
+          exit "$status"
+
       - name: Wasm size budget
         run: |
           status=0
