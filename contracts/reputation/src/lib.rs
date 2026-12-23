@@ -23,10 +23,16 @@ use soroban_sdk::{
     contract, contractimpl, token, Address, Bytes, BytesN, Env, Executable, String, Vec,
 };
 use ttl_helpers::{extend_instance, extend_persistent, extend_persistent_long};
-use types::{DataKey, Reputation, ReputationV1};
+use types::{DataKey, Outcome, Reputation, ReputationRecord, ReputationV1};
 
 /// Maximum number of members accepted by `get_reputations`.
 const MAX_BATCH: u32 = 50;
+
+/// Maximum number of records `get_history` returns in one call (#226).
+///
+/// A larger `limit` is clamped to this, so a caller can never ask for a page
+/// big enough to blow the read budget; walk the rest with `offset`.
+pub const MAX_HISTORY_PAGE: u32 = 100;
 
 /// Basis points in a whole (100 %): the divisor for every basis-point value
 /// here, the full history retention and the best possible score.
@@ -171,25 +177,52 @@ impl ReputationContract {
     /// `context` is the reporting circle's id (0 when a reporter has none).
     pub fn report_completion(env: Env, reporter: Address, member: Address, context: u64) {
         Self::authorize_reporter(&env, &reporter);
-        let mut rep = Self::get_reputation(env.clone(), member.clone());
-        Self::weight(&env, &member, &rep, true);
-        rep.completed += 1;
-        rep.last_completed_at = Some(env.ledger().timestamp());
-        Self::write_rep(&env, &member, &rep);
-        events::completion(&env, &member, context);
+        Self::record_completion(&env, &member, context);
     }
 
     /// Authorized reporters only: record a default.
     /// `context` is the reporting circle's id (0 when a reporter has none).
     pub fn report_default(env: Env, reporter: Address, member: Address, context: u64) {
         Self::authorize_reporter(&env, &reporter);
-        let mut rep = Self::get_reputation(env.clone(), member.clone());
-        Self::weight(&env, &member, &rep, false);
-        rep.defaulted += 1;
-        rep.last_defaulted_at = Some(env.ledger().timestamp());
-        Self::write_rep(&env, &member, &rep);
-        Self::slash(&env, &member);
-        events::defaulted(&env, &member, context);
+        Self::record_default(&env, &member, context);
+    }
+
+    /// Authorized reporters only: record a cleanly completed circle for every
+    /// address in `members`, in one call (#225).
+    ///
+    /// Identical in effect to calling [`report_completion`](Self::report_completion)
+    /// once per member — same counters, same history records, same
+    /// `(rep, complete)` event per member — but the reporter is authorized once
+    /// and the contract is invoked once, which is what a circle's settlement
+    /// needs when it reports a whole circle at completion.
+    ///
+    /// A repeated address is counted once per occurrence, exactly as repeated
+    /// single calls would be. An empty `members` records nothing. The batch is
+    /// deliberately uncapped: the work is one write per member and the real
+    /// bound is the transaction's resource limit, the same bound the
+    /// equivalent sequence of single calls already has.
+    pub fn batch_report_completion(
+        env: Env,
+        reporter: Address,
+        members: Vec<Address>,
+        context: u64,
+    ) {
+        Self::authorize_reporter(&env, &reporter);
+        for member in members.iter() {
+            Self::record_completion(&env, &member, context);
+        }
+    }
+
+    /// Authorized reporters only: record a default for every address in
+    /// `members`, in one call (#225). The batch counterpart of
+    /// [`report_default`](Self::report_default); see
+    /// [`batch_report_completion`](Self::batch_report_completion) for the
+    /// semantics, which are the same.
+    pub fn batch_report_default(env: Env, reporter: Address, members: Vec<Address>, context: u64) {
+        Self::authorize_reporter(&env, &reporter);
+        for member in members.iter() {
+            Self::record_default(&env, &member, context);
+        }
     }
 
     /// Admin only: overwrite a member's counters to correct a reporting error.
@@ -434,6 +467,59 @@ impl ReputationContract {
         out
     }
 
+    /// Anyone: how many outcomes have been recorded for `member` (#226).
+    ///
+    /// 0 for an unknown member. This is the bound for paging through
+    /// [`get_history`](Self::get_history) with `offset`.
+    pub fn get_history_len(env: Env, member: Address) -> u32 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::HistLen(member))
+            .unwrap_or(0)
+    }
+
+    /// Anyone: one page of `member`'s recorded outcomes, oldest first (#226).
+    ///
+    /// `offset` is a 0-based index into the member's history and `limit` is
+    /// clamped to [`MAX_HISTORY_PAGE`] (100), so one call never returns more
+    /// than 100 records. Returns an empty vec for an unknown member, for an
+    /// `offset` at or past the end, and for a `limit` of 0.
+    ///
+    /// Each record read refreshes its TTL, like
+    /// [`get_reputation`](Self::get_reputation): a profile page that is read
+    /// keeps its own history live. Records are written by the report entry
+    /// points only; `correct` adjusts the counters and leaves history alone.
+    pub fn get_history(
+        env: Env,
+        member: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<ReputationRecord> {
+        let mut out = Vec::new(&env);
+        let len_key = DataKey::HistLen(member.clone());
+        let len: u32 = env.storage().persistent().get(&len_key).unwrap_or(0);
+        if len == 0 || offset >= len {
+            return out;
+        }
+        Self::extend_record(&env, &len_key);
+        let capped = if limit > MAX_HISTORY_PAGE {
+            MAX_HISTORY_PAGE
+        } else {
+            limit
+        };
+        let end = core::cmp::min(len, offset.saturating_add(capped));
+        let mut i = offset;
+        while i < end {
+            let key = DataKey::HistRec(member.clone(), i);
+            if let Some(rec) = env.storage().persistent().get::<_, ReputationRecord>(&key) {
+                Self::extend_record(&env, &key);
+                out.push_back(rec);
+            }
+            i += 1;
+        }
+        out
+    }
+
     /// Anyone: returns `true` if `address` is currently an authorized reporter.
     pub fn is_reporter(env: Env, address: Address) -> bool {
         let key = DataKey::Reporter(address);
@@ -460,6 +546,52 @@ impl ReputationContract {
         // An allow-listed reporter that keeps reporting stays live; a revoked
         // or unused flag is allowed to expire.
         extend_persistent(env, &key);
+    }
+
+    /// Apply one completion to a member's counters and history. The caller
+    /// has already authorized the reporter.
+    fn record_completion(env: &Env, member: &Address, context: u64) {
+        let mut rep = Self::get_reputation(env.clone(), member.clone());
+        Self::weight(env, member, &rep, true);
+        rep.completed += 1;
+        let now = env.ledger().timestamp();
+        rep.last_completed_at = Some(now);
+        Self::write_rep(env, member, &rep);
+        Self::append_history(env, member, Outcome::Completed, context, now);
+        events::completion(env, member, context);
+    }
+
+    /// Apply one default to a member's counters and history. The caller has
+    /// already authorized the reporter.
+    fn record_default(env: &Env, member: &Address, context: u64) {
+        let mut rep = Self::get_reputation(env.clone(), member.clone());
+        Self::weight(env, member, &rep, false);
+        rep.defaulted += 1;
+        let now = env.ledger().timestamp();
+        rep.last_defaulted_at = Some(now);
+        Self::write_rep(env, member, &rep);
+        Self::append_history(env, member, Outcome::Defaulted, context, now);
+        Self::slash(env, member);
+        events::defaulted(env, member, context);
+    }
+
+    /// Append one record to a member's history and bump the stored length
+    /// (#226). Both writes extend their TTL, like every other record here.
+    fn append_history(env: &Env, member: &Address, outcome: Outcome, context: u64, at: u64) {
+        let len_key = DataKey::HistLen(member.clone());
+        let len: u32 = env.storage().persistent().get(&len_key).unwrap_or(0);
+        let rec_key = DataKey::HistRec(member.clone(), len);
+        env.storage().persistent().set(
+            &rec_key,
+            &ReputationRecord {
+                outcome,
+                context,
+                at,
+            },
+        );
+        Self::extend_record(env, &rec_key);
+        env.storage().persistent().set(&len_key, &(len + 1));
+        Self::extend_record(env, &len_key);
     }
 
     fn write_rep(env: &Env, member: &Address, rep: &Reputation) {

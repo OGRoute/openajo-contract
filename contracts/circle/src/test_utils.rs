@@ -76,6 +76,8 @@ pub(crate) fn params(env: &Env, token: &Address, size: u32) -> CircleParams {
         description: None,
         invite_only: false,
         join_deadline: None,
+        slash_bps: crate::MAX_SLASH_BPS,
+        post_payout_lock_secs: 0,
     }
 }
 

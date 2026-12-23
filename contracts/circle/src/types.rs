@@ -130,6 +130,16 @@ pub struct Circle {
     /// (#35). After it, anyone may `expire` a circle that is still `Open`.
     /// `None` = no deadline. Set at creation through `CircleParams`.
     pub join_deadline: Option<u64>,
+    /// Fraction of a missed contribution taken from the member's deposit at
+    /// settlement, in basis points (#228). 10 000 = the whole contribution,
+    /// which is the default and the behaviour before this field existed;
+    /// 5 000 = half; 0 = no slash at all. Capped at
+    /// [`MAX_SLASH_BPS`](crate::MAX_SLASH_BPS).
+    pub slash_bps: u32,
+    /// How long after receiving the pot a member must stay in the circle
+    /// before they may `leave`, in seconds (#227). 0 = no lock. See
+    /// [`MemberState::received_at`].
+    pub post_payout_lock_secs: u64,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -159,6 +169,11 @@ pub struct CircleParams {
     /// See [`Circle::join_deadline`] (#35). Must be in the future. `None` = no
     /// deadline.
     pub join_deadline: Option<u64>,
+    /// See [`Circle::slash_bps`]. 10 000 = slash the full missed
+    /// contribution (#228).
+    pub slash_bps: u32,
+    /// See [`Circle::post_payout_lock_secs`]. 0 = no lock (#227).
+    pub post_payout_lock_secs: u64,
 }
 
 /// Where an anchor deposit stands (#341).
@@ -217,6 +232,11 @@ pub struct MemberState {
     /// current cycle. Whatever is left when a circle completes early is
     /// refunded at completion.
     pub prepaid_cycles: u32,
+    /// Ledger timestamp when this member's turn was consumed — when they
+    /// were paid the pot, or when `force_skip_cycle` forfeited their turn
+    /// (#227). 0 while `received` is false. The circle's
+    /// `post_payout_lock_secs` is measured from here.
+    pub received_at: u64,
 }
 
 /// Mirror of the `reputation` contract's `Reputation` record, returned by
@@ -243,6 +263,7 @@ impl MemberState {
             misses: 0,
             exited: false,
             prepaid_cycles: 0,
+            received_at: 0,
         }
     }
 

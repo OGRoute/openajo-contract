@@ -2527,6 +2527,7 @@ fn member_state(deposit_remaining: i128, received: bool, defaulted: bool) -> Mem
         misses: 0,
         exited: false,
         prepaid_cycles: 0,
+        received_at: 0,
     }
 }
 
@@ -2615,13 +2616,18 @@ fn views_match_state_at_every_lifecycle_stage() {
 
     // Settle cycle 0 at the deadline: c missed and is slashed; a receives.
     advance_past_deadline(&f, id);
+    // #227: payouts stamp `received_at`; cycles 0 and 1 both settle here.
+    let paid = f.env.ledger().timestamp();
     f.client.settle_cycle(&id, &f.members[0]);
     crate::test_utils::assert_balance_invariant(&f, id);
     assert_circle_view(&f, id, a, CircleStatus::Active, started, 1, CONTRIB, 0);
     assert_eq!(f.client.get_members(&id), all);
     assert_eq!(
         f.client.get_member(&id, a),
-        member_state(DEPOSIT, true, false)
+        MemberState {
+            received_at: paid,
+            ..member_state(DEPOSIT, true, false)
+        }
     );
     assert_eq!(
         f.client.get_member(&id, b),
@@ -2646,11 +2652,17 @@ fn views_match_state_at_every_lifecycle_stage() {
     assert_eq!(f.client.get_members(&id), all);
     assert_eq!(
         f.client.get_member(&id, a),
-        member_state(DEPOSIT, true, false)
+        MemberState {
+            received_at: paid,
+            ..member_state(DEPOSIT, true, false)
+        }
     );
     assert_eq!(
         f.client.get_member(&id, b),
-        member_state(DEPOSIT, true, false)
+        MemberState {
+            received_at: paid,
+            ..member_state(DEPOSIT, true, false)
+        }
     );
     assert_eq!(
         f.client.get_member(&id, c),
@@ -2683,10 +2695,13 @@ fn views_match_state_at_every_lifecycle_stage() {
     assert_eq!(f.client.get_members(&id), all);
     for m in f.members.iter() {
         let misses = u32::from(m == c);
+        // a and b were paid in the two settlements at `paid`; c in this one.
+        let received_at = if m == c { ended } else { paid };
         assert_eq!(
             f.client.get_member(&id, m),
             MemberState {
                 misses,
+                received_at,
                 ..member_state(0, true, false)
             }
         );

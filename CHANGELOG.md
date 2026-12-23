@@ -15,6 +15,36 @@ here without a version bump.
 
 ### Added
 
+- **Interface change.** `reputation`: `batch_report_completion(reporter,
+  members, context)` and `batch_report_default(reporter, members, context)` —
+  report an outcome for many members in one call. Equivalent to the matching
+  sequence of single calls (same counters, same history, one event per member);
+  the single entry points are unchanged and stay. `circle`'s settlement now
+  uses them, so a cycle that reports several defaults, and a completion that
+  reports a whole circle, cost one cross-contract call instead of one per
+  member. (#225)
+- **Interface change.** `reputation`: per-outcome history. Every report appends
+  a `ReputationRecord { outcome, context, at }` under the new `HistRec(member,
+  index)` key, counted by `HistLen(member)`, and two views read it:
+  `get_history(member, offset, limit) -> Vec<ReputationRecord>` (page size
+  clamped to the new `MAX_HISTORY_PAGE` = 100, empty for an unknown member,
+  every record read refreshes its TTL) and `get_history_len(member) -> u32`.
+  `correct` still adjusts only the counters. (#226)
+- **Interface change.** `circle`: `post_payout_lock_secs` on `CircleParams` and
+  `Circle` (`0` = no lock), and `received_at` on `MemberState`. A member who
+  has been paid may now `leave` an `Active` circle once that long has passed
+  since their payout: they are marked `exited` with the rest of their deposit
+  returned and `circle`/`exited` emitted, as a `max_misses` exit already does.
+  Inside the lock window `leave` reverts `BadStatus`, which is also what a
+  member still owed a payout gets, as before. `force_skip_cycle` stamps
+  `received_at` on the member whose turn it forfeits. (#227)
+- **Interface change.** `circle`: `slash_bps` on `CircleParams` and `Circle`,
+  with the new public constant `MAX_SLASH_BPS` (10 000). A missed contribution
+  now slashes `contribution * slash_bps / 10_000`, capped at the remaining
+  deposit; the member defaults when the deposit cannot cover even that. The
+  default and the value used by `create_circle` and `create_circle_with_grace`
+  is `MAX_SLASH_BPS`, so unchanged behaviour. `create_circle*` reverts
+  `BadParams` above the cap. (#228)
 - CI: a testnet deploy preview per PR (#337), a daily `cargo audit` that opens an issue per new advisory (#338), and a WASM size delta comment (#339).
 - Tests running the circle against both a Stellar Asset Contract and a custom token, and `docs/reference/tokens.md` with the token requirements (#340). No contract change.
 - CI runs on stable and nightly Rust; only nightly may fail (#246).

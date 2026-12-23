@@ -59,7 +59,9 @@ jobs:
       # Raised for admin-gated upgrade + two-step admin transfer (#30-#33),
       # which add `deploy_self` and the pending-admin flow: reputation measured
       # 20020 bytes. Keep about 15% headroom.
-      REPUTATION_WASM_BUDGET: "23040"
+      # Raised for batch outcome reporting and per-outcome history
+      # (#225, #226): reputation measured 22969 bytes. Keep about 15% headroom.
+      REPUTATION_WASM_BUDGET: "26880"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
