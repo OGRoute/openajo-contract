@@ -48,14 +48,12 @@ jobs:
       # 15 % headroom so a real regression still fails the step.
       # Raised again for the #38-#41 features (invite allow-list,
       # max_defaults gate, contribute_for, prepay): circle 57174.
-      # Raised again for #22-#25 (TTL extension on every state-changing call,
-      # cycle-length TTL for circle entries, the `leave` event): circle 66353,
-      # up from 65400, which left 136 bytes of headroom.
-      # Also raised for #245: doc comments on the five circle views are
-      # embedded in the contract spec. main measured 65428 and this change
-      # 66092 with stellar-cli 28.1.0 (2026-12-22), over the old 65536.
-      # 76800 covers both changes landing on top of each other here.
-      CIRCLE_WASM_BUDGET: "76800"
+      # Raised again for anchor deposits and `receive_transfer` (#341, #342) and
+      # the checked arithmetic of #344: circle 76313 (it was 65400 on `main`,
+      # 136 bytes under the previous budget). Reputation, at 17650, stays.
+      # Also covers #245's doc-comment growth (main measured 66092, under the
+      # old 65536 budget), since both land on top of each other here.
+      CIRCLE_WASM_BUDGET: "87552"
       # Weighted outcomes and token staking (#351, #352) measured 16162
       # bytes with stellar contract build. Keep about 15% headroom.
       REPUTATION_WASM_BUDGET: "18688"

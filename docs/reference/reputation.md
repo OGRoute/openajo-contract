@@ -102,9 +102,5 @@ permanent record. Tests: `unauthorized_reporter_panics`,
 
 ## Errors
 
-| Code | Name | Meaning |
-| --- | --- | --- |
-| 1 | `NotInitialized` | Called before `initialize` |
-| 2 | `AlreadyInitialized` | `initialize` called twice |
-| 3 | `NotAdmin` | Non-admin called `set_reporter` |
-| 4 | `NotReporter` | Caller is not an allow-listed reporter |
+The full table, with the code each error returns and when, is in
+[Errors](errors.md#reputation). A test keeps it in step with the contract.

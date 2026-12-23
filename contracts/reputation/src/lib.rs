@@ -11,14 +11,15 @@
 //! retained by the network, not deleted: a client restores the `RepV2(member)`
 //! ledger entry before reading. See `docs/design/reputation.md`.
 
+#[cfg(test)]
+extern crate std;
+
 mod errors;
 mod events;
 mod types;
 
-use errors::Error;
-use soroban_sdk::{
-    contract, contractimpl, panic_with_error, token, Address, Bytes, Env, Executable, String, Vec,
-};
+use errors::{fail, Error};
+use soroban_sdk::{contract, contractimpl, token, Address, Bytes, Env, Executable, String, Vec};
 use ttl_helpers::{extend_instance, extend_persistent, extend_persistent_long};
 use types::{DataKey, Reputation, ReputationV1};
 
@@ -40,7 +41,7 @@ impl ReputationContract {
     /// Callable once by anyone; sets the admin who manages reporters.
     pub fn initialize(env: Env, admin: Address) {
         if env.storage().instance().has(&DataKey::Admin) {
-            panic_with_error!(&env, Error::AlreadyInitialized);
+            fail(&env, Error::AlreadyInitialized, "initialize", None);
         }
         env.storage().instance().set(&DataKey::Admin, &admin);
         extend_instance(&env);
@@ -58,13 +59,13 @@ impl ReputationContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "set_reporter", None));
         if stored != admin {
-            panic_with_error!(&env, Error::NotAdmin);
+            fail(&env, Error::NotAdmin, "set_reporter", None);
         }
         // Reject plain Stellar account addresses — they cannot invoke contracts.
         if matches!(reporter.executable(), Some(Executable::Account)) {
-            panic_with_error!(&env, Error::NotContractAddress);
+            fail(&env, Error::NotContractAddress, "set_reporter", None);
         }
         let key = DataKey::Reporter(reporter.clone());
         env.storage().persistent().set(&key, &allowed);
@@ -85,7 +86,7 @@ impl ReputationContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "set_record_ttl", None));
         admin.require_auth();
         env.storage()
             .instance()
@@ -135,7 +136,7 @@ impl ReputationContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "correct", Some(&member)));
         admin.require_auth();
         let before = Self::get_reputation(env.clone(), member.clone());
         let after = Reputation {
@@ -156,7 +157,7 @@ impl ReputationContract {
     pub fn set_decay(env: Env, retained_bps: u32) {
         Self::get_admin(env.clone()).require_auth();
         if retained_bps > BPS_DENOMINATOR {
-            panic_with_error!(&env, Error::InvalidDecay);
+            fail(&env, Error::InvalidDecay, "set_decay", None);
         }
         env.storage().instance().set(&DataKey::Decay, &retained_bps);
         extend_instance(&env);
@@ -203,10 +204,10 @@ impl ReputationContract {
     pub fn configure_staking(env: Env, asset: Address, treasury: Address, unit: i128) {
         Self::get_admin(env.clone()).require_auth();
         if unit <= 0 {
-            panic_with_error!(&env, Error::InvalidAmount);
+            fail(&env, Error::InvalidAmount, "configure_staking", None);
         }
         if env.storage().instance().has(&DataKey::StakeConfig) {
-            panic_with_error!(&env, Error::StakeConfigured);
+            fail(&env, Error::StakeConfigured, "configure_staking", None);
         }
         env.storage()
             .instance()
@@ -218,7 +219,7 @@ impl ReputationContract {
         env.storage()
             .instance()
             .get(&DataKey::StakeConfig)
-            .unwrap_or_else(|| panic_with_error!(env, Error::StakingDisabled))
+            .unwrap_or_else(|| fail(env, Error::StakingDisabled, "config", None))
     }
 
     fn position(env: &Env, member: &Address) -> (i128, u64) {
@@ -246,13 +247,13 @@ impl ReputationContract {
     pub fn stake(env: Env, member: Address, amount: i128) {
         member.require_auth();
         if amount <= 0 {
-            panic_with_error!(&env, Error::InvalidAmount);
+            fail(&env, Error::InvalidAmount, "stake", Some(&member));
         }
         let (asset, _, _) = Self::config(&env);
         let total = Self::position(&env, &member)
             .0
             .checked_add(amount)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidAmount));
+            .unwrap_or_else(|| fail(&env, Error::InvalidAmount, "stake", Some(&member)));
         Self::save_stake(
             &env,
             &member,
@@ -267,10 +268,10 @@ impl ReputationContract {
         member.require_auth();
         let (balance, unlock) = Self::position(&env, &member);
         if amount <= 0 || amount > balance {
-            panic_with_error!(&env, Error::InvalidAmount);
+            fail(&env, Error::InvalidAmount, "unstake", Some(&member));
         }
         if env.ledger().timestamp() < unlock {
-            panic_with_error!(&env, Error::StakeLocked);
+            fail(&env, Error::StakeLocked, "unstake", Some(&member));
         }
         let (asset, _, _) = Self::config(&env);
         Self::save_stake(&env, &member, balance - amount, unlock);
@@ -358,7 +359,7 @@ impl ReputationContract {
     /// read as zeroes. Panics `BatchTooLarge` if `members` exceeds `MAX_BATCH`.
     pub fn get_reputations(env: Env, members: Vec<Address>) -> Vec<Reputation> {
         if members.len() > MAX_BATCH {
-            panic_with_error!(&env, Error::BatchTooLarge);
+            fail(&env, Error::BatchTooLarge, "get_reputations", None);
         }
         let mut out = Vec::new(&env);
         for member in members.iter() {
@@ -378,7 +379,7 @@ impl ReputationContract {
         env.storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized))
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "get_admin", None))
     }
 
     /// Invoker auth (the reporter contract authorizes its own call) plus the
@@ -388,7 +389,7 @@ impl ReputationContract {
         let key = DataKey::Reporter(reporter.clone());
         let allowed: bool = env.storage().persistent().get(&key).unwrap_or(false);
         if !allowed {
-            panic_with_error!(env, Error::NotReporter);
+            fail(env, Error::NotReporter, "authorize_reporter", None);
         }
         // An allow-listed reporter that keeps reporting stays live; a revoked
         // or unused flag is allowed to expire.
