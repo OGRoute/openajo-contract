@@ -55,6 +55,7 @@ fn get_unpaid_excludes_defaulted_members() {
         f.client.contribute(&id, b);
         advance_past_deadline(&f, id);
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     assert!(f.client.get_member(&id, c).defaulted);
     // c is defaulted: it must not appear in the unpaid list for cycle 2.
@@ -85,12 +86,14 @@ fn next_recipient_advances_in_join_order() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.next_recipient(&id), Some(b.clone()));
     // Settle cycle 1: b receives.
     for m in f.members.iter() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.next_recipient(&id), Some(c.clone()));
 }
 
@@ -119,6 +122,7 @@ fn next_recipient_skips_defaulted_members() {
     f.client.contribute(&id, c);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     // a received the pot; b defaulted without receiving.
     assert!(f.client.get_member(&id, a).received);
     assert!(f.client.get_member(&id, b).defaulted);
@@ -136,6 +140,7 @@ fn next_recipient_is_none_when_all_active_members_received() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     // Circle completed; every member has received.
     assert_eq!(f.client.next_recipient(&id), None);
@@ -204,6 +209,7 @@ fn is_due_false_for_completed_circle() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     // Well past the last deadline, but Completed is not Active.
     advance_past_deadline(&f, id);
@@ -235,6 +241,7 @@ fn is_due_ignores_defaulted_members_when_all_active_paid() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, c).defaulted);
     // Cycle 1: only a and b are active. Both pay → due before the deadline.
     f.client.contribute(&id, a);
@@ -306,6 +313,7 @@ fn pot_preview_partial_deposit_slash() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(
         f.client.get_member(&id, c).deposit_remaining,
         DEPOSIT - CONTRIB
@@ -341,6 +349,7 @@ fn pot_preview_excludes_defaulted_members() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, c).defaulted);
     // Cycle 1: neither a nor b has paid yet; c is excluded.
     // pot_preview = min(50, 100) [a] + min(50, 100) [b] = 100.
@@ -371,6 +380,7 @@ fn pot_preview_zero_when_no_active_members_remain() {
     // Cycle 0: nobody pays. All three default at the deadline.
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     // All defaulted; contract holds nothing.
     assert!(f.client.get_member(&id, a).defaulted);
     assert!(f.client.get_member(&id, b).defaulted);

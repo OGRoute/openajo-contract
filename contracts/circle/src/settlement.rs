@@ -375,15 +375,23 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                     }
                 }
                 // A pot carried over from a force-skipped cycle (#224) is
-                // split equally among the slashed members here; with no
-                // payers and no slashes there is nobody left to refund it
-                // to (the skipped cycle's payers are not tracked) and it
-                // stays in the contract.
+                // split equally among the slashed members here. With no
+                // slashes either (e.g. a zero-deposit circle whose members
+                // all just defaulted), the skipped cycle's payers are not
+                // tracked, so fall back to splitting among all members —
+                // the same fallback `force_skip_cycle` uses — rather than
+                // stranding the carried pot in a Completed circle (#237).
                 let n_slashed = slashed_who.len();
-                if carried_pot > 0 && n_slashed > 0 {
-                    let share = carried_pot / (n_slashed as i128);
-                    let remainder = carried_pot - share * (n_slashed as i128);
-                    for (i, w) in (0_u32..).zip(slashed_who.iter()) {
+                if carried_pot > 0 {
+                    let targets: &Vec<Address> = if n_slashed > 0 {
+                        &slashed_who
+                    } else {
+                        &members
+                    };
+                    let n_targets = targets.len();
+                    let share = carried_pot / (n_targets as i128);
+                    let remainder = carried_pot - share * (n_targets as i128);
+                    for (i, w) in (0_u32..).zip(targets.iter()) {
                         let mut amount = share;
                         if i == 0 {
                             amount += remainder;

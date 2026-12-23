@@ -1528,6 +1528,72 @@ impl CircleContract {
         }
         pot
     }
+
+    /// Testing only (#238): assert the economic balance invariant for every
+    /// circle/tokens pair escrowed by this contract:
+    ///
+    /// ```text
+    /// token.balance(contract) == Σ deposit_remaining          (still at risk)
+    ///                             + contributions escrowed      (current cycle, unpaid-out)
+    ///                             + carried_pot                 (force-skipped cycles)
+    /// ```
+    ///
+    /// Equivalently, total deposited equals total at risk plus total already
+    /// paid out (pots, keeper rewards, protocol fees and deposit refunds):
+    /// every escrowed token is accounted for by exactly one of those buckets.
+    /// Aggregating per token over *all* circles keeps the check sound when
+    /// several circles share one token.
+    ///
+    /// Exists only under `#[cfg(test)]`, so it never appears in the deployed
+    /// wasm spec. Returns `Ok(())` when the invariant holds and panics with a
+    /// human-readable message otherwise.
+    #[cfg(test)]
+    pub fn assert_balance_invariant(env: Env, circle_id: u32) -> Result<(), Error> {
+        // `read_circle` panics `NotFound` for an unknown id.
+        let _ = storage::read_circle(&env, circle_id);
+        let total: u32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+        let mut tokens: Vec<Address> = vec![&env];
+        let mut accounted: Vec<i128> = vec![&env];
+        for id in 0..total {
+            let circle = storage::read_circle(&env, id);
+            let mut acct: i128 = circle.carried_pot;
+            let members = storage::read_members(&env, id);
+            for m in members.iter() {
+                let st = storage::read_member(&env, id, &m);
+                acct += st.deposit_remaining;
+                if circle.status == CircleStatus::Active
+                    && storage::is_paid(&env, id, circle.current_cycle, &m)
+                {
+                    acct += circle.contribution;
+                }
+            }
+            let mut found = false;
+            for i in 0..tokens.len() {
+                if tokens.get_unchecked(i) == circle.token {
+                    let updated = accounted.get_unchecked(i) + acct;
+                    accounted.set(i, updated);
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                tokens.push_back(circle.token.clone());
+                accounted.push_back(acct);
+            }
+        }
+        for i in 0..tokens.len() {
+            let tok_addr = tokens.get_unchecked(i);
+            let expected = accounted.get_unchecked(i);
+            let held = token::Client::new(&env, &tok_addr).balance(&env.current_contract_address());
+            if held != expected {
+                panic!(
+                    "assert_balance_invariant failed for circle {}: contract holds {} but accounting expects {} (deposits remaining + escrowed contributions + carried pot); total deposited must equal total at risk plus total paid out",
+                    circle_id, held, expected
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 fn read_anchor_deposit(env: &Env, deposit_ref: &BytesN<32>) -> AnchorDeposit {
@@ -2028,6 +2094,8 @@ mod test_limits;
 mod test_features;
 
 mod test_issues_217_218_223_224;
+
+mod test_issues_237_238_239_240;
 
 #[cfg(test)]
 mod test_issues_219_220_221_222;

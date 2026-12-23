@@ -132,6 +132,7 @@ fn min_contribution_does_not_affect_existing_circles() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
 }
 
@@ -248,6 +249,7 @@ fn member_below_max_misses_stays_in_the_circle() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, a);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     let st = f.client.get_member(&id, c);
     assert_eq!(st.misses, 1);
@@ -269,6 +271,7 @@ fn member_at_max_misses_is_exited_with_the_rest_of_their_deposit() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, a);
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     // Cycle 1: c misses again, reaching the limit. The slash is taken first,
     // then c is exited with the remaining 100 back; b receives.
@@ -314,6 +317,7 @@ fn member_at_max_misses_is_exited_with_the_rest_of_their_deposit() {
             event(&f, symbol_short!("complete"), id.into_val(e)),
         ]
     );
+    crate::test_utils::assert_balance_invariant(&f, id);
 
     assert_eq!(
         f.client.get_member(&id, c),
@@ -391,6 +395,7 @@ fn exited_member_is_skipped_in_rotation_and_cannot_contribute() {
             ),
         ]
     );
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, b).exited);
     assert_eq!(
         f.token.balance(b),
@@ -416,6 +421,7 @@ fn exited_member_is_skipped_in_rotation_and_cannot_contribute() {
     f.client.contribute(&id, c);
     assert!(f.client.is_due(&id));
     f.client.settle_cycle(&id, a);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert!(f.client.get_member(&id, c).received);
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
     assert_eq!(f.token.balance(&f.client.address), 0);
@@ -431,6 +437,7 @@ fn zero_max_misses_never_exits() {
         f.client.contribute(&id, b);
         advance_past_deadline(&f, id);
         f.client.settle_cycle(&id, a);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     let st = f.client.get_member(&id, c);
     assert_eq!(st.misses, 2);
@@ -458,6 +465,7 @@ fn member_whose_deposit_runs_out_at_the_limit_defaults_rather_than_exits() {
         f.client.contribute(&id, b);
         advance_past_deadline(&f, id);
         f.client.settle_cycle(&id, a);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     let st = f.client.get_member(&id, c);
     assert!(st.defaulted);
@@ -533,6 +541,7 @@ fn settle_if_due_settles_when_deadline_has_passed() {
 
     assert!(f.client.settle_if_due(&id, a));
     let events = f.env.events().all().filter_by_contract(&f.client.address);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(events, cycle0_settle_events(&f, id));
 
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
@@ -557,8 +566,10 @@ fn settle_if_due_emits_the_same_events_as_settle_cycle() {
 
     f.client.settle_cycle(&manual, a);
     let from_settle_cycle = f.env.events().all().filter_by_contract(&f.client.address);
+    crate::test_utils::assert_balance_invariant(&f, manual);
     assert!(f.client.settle_if_due(&auto, a));
     let from_settle_if_due = f.env.events().all().filter_by_contract(&f.client.address);
+    crate::test_utils::assert_balance_invariant(&f, auto);
 
     assert_eq!(from_settle_cycle, cycle0_settle_events(&f, manual));
     assert_eq!(from_settle_if_due, cycle0_settle_events(&f, auto));
@@ -583,6 +594,7 @@ fn settle_if_due_is_a_no_op_before_the_deadline() {
         f.env.events().all().filter_by_contract(&f.client.address),
         none
     );
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(
         f.client.try_settle_cycle(&id, a),
         Err(Ok(Error::NotDue.into()))
@@ -605,12 +617,14 @@ fn settle_if_due_waits_out_the_grace_period() {
 
     f.env.ledger().with_mut(|l| l.timestamp = deadline + grace);
     assert!(!f.client.settle_if_due(&id, a));
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 0);
 
     f.env
         .ledger()
         .with_mut(|l| l.timestamp = deadline + grace + 1);
     assert!(f.client.settle_if_due(&id, a));
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
 }
 
@@ -624,9 +638,11 @@ fn settle_if_due_is_a_no_op_when_auto_settle_is_off() {
     advance_past_deadline(&f, id);
 
     assert!(!f.client.settle_if_due(&id, a));
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 0);
     // The cycle is due; only the opt-in is missing. settle_cycle still works.
     f.client.settle_cycle(&id, a);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).current_cycle, 1);
 }
 
@@ -651,6 +667,7 @@ fn settle_if_due_is_a_no_op_unless_active() {
     f.client.join(&id, b);
     f.env.ledger().with_mut(|l| l.timestamp = 10 * PERIOD);
     assert!(!f.client.settle_if_due(&id, a));
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Open);
 
     // Completed: run every cycle to the end, then crank again.
@@ -663,6 +680,7 @@ fn settle_if_due_is_a_no_op_unless_active() {
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
     advance_past_deadline(&f, id);
     assert!(!f.client.settle_if_due(&id, a));
+    crate::test_utils::assert_balance_invariant(&f, id);
 }
 
 #[test]
@@ -675,6 +693,7 @@ fn settle_if_due_requires_no_auth() {
     advance_past_deadline(&f, id);
     let keeper = Address::generate(&f.env);
     assert!(f.client.settle_if_due(&id, &keeper));
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.env.auths(), std::vec![]);
 }
 
@@ -704,6 +723,7 @@ fn settle_if_due_pays_the_keeper_reward() {
     advance_past_deadline(&f, id);
     let keeper = Address::generate(&f.env);
     assert!(f.client.settle_if_due(&id, &keeper));
+    crate::test_utils::assert_balance_invariant(&f, id);
     // c's slash is CONTRIB (100); 5 % of it is 5.
     assert_eq!(f.token.balance(&keeper), CONTRIB * 500 / 10_000);
 }
