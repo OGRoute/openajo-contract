@@ -26,4 +26,7 @@ pub enum Error {
     AttestorKeyNotSet = 14,
     InvalidAttestationTtl = 15,
     InvalidTierThresholds = 16,
+    SameCoMember = 17,
+    SocialGraphOverflow = 18,
+    SocialGraphIncomplete = 19,
 }

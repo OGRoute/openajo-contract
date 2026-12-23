@@ -249,6 +249,46 @@ impl ReputationContract {
         events::defaulted(&env, &member, context);
     }
 
+    /// Authorized reporter only: record that `member` shared one circle with
+    /// every address in `co_members`. Repeated reports for the same reporter,
+    /// circle context and pair are ignored.
+    pub fn record_co_memberships(
+        env: Env,
+        reporter: Address,
+        member: Address,
+        co_members: Vec<Address>,
+        context: u64,
+    ) {
+        Self::authorize_reporter(&env, &reporter);
+        for co_member in co_members.iter() {
+            if member == co_member {
+                panic_with_error!(&env, Error::SameCoMember);
+            }
+            let seen = DataKey::ReportedCoMembership(
+                reporter.clone(),
+                context,
+                member.clone(),
+                co_member.clone(),
+            );
+            if env.storage().persistent().has(&seen) {
+                extend_persistent_long(&env, &seen);
+                continue;
+            }
+            let reverse = DataKey::ReportedCoMembership(
+                reporter.clone(),
+                context,
+                co_member.clone(),
+                member.clone(),
+            );
+            env.storage().persistent().set(&seen, &true);
+            extend_persistent_long(&env, &seen);
+            env.storage().persistent().set(&reverse, &true);
+            extend_persistent_long(&env, &reverse);
+            Self::record_co_member(&env, &member, &co_member);
+            Self::record_co_member(&env, &co_member, &member);
+        }
+    }
+
     /// Admin only: overwrite a member's counters to correct a reporting error.
     ///
     /// `reason_hash` is an arbitrary bytes payload (e.g. SHA-256 of an
@@ -380,6 +420,34 @@ impl ReputationContract {
             .instance()
             .get(&DataKey::AttestorKey)
             .unwrap_or_else(|| panic_with_error!(env, Error::AttestorKeyNotSet))
+    }
+
+    fn record_co_member(env: &Env, member: &Address, co_member: &Address) {
+        let pair_key = DataKey::SharedCircles(member.clone(), co_member.clone());
+        let shared: u32 = env.storage().persistent().get(&pair_key).unwrap_or(0);
+        let next_shared = shared
+            .checked_add(1)
+            .unwrap_or_else(|| panic_with_error!(env, Error::SocialGraphOverflow));
+        env.storage().persistent().set(&pair_key, &next_shared);
+        extend_persistent_long(env, &pair_key);
+
+        let index_key = DataKey::CoMemberIndex(member.clone(), co_member.clone());
+        if !env.storage().persistent().has(&index_key) {
+            let count_key = DataKey::CoMemberCount(member.clone());
+            let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+            let next_count = count
+                .checked_add(1)
+                .unwrap_or_else(|| panic_with_error!(env, Error::SocialGraphOverflow));
+            let at_key = DataKey::CoMemberAt(member.clone(), count);
+            env.storage().persistent().set(&at_key, co_member);
+            extend_persistent_long(env, &at_key);
+            env.storage().persistent().set(&count_key, &next_count);
+            extend_persistent_long(env, &count_key);
+            env.storage().persistent().set(&index_key, &true);
+            extend_persistent_long(env, &index_key);
+        } else {
+            extend_persistent_long(env, &index_key);
+        }
     }
 
     fn build_attestation_payload(env: &Env, member: Address, issued_at: u64) -> AttestationPayload {
@@ -566,6 +634,39 @@ impl ReputationContract {
         out
     }
 
+    /// Anyone: return the complete list of addresses that shared a circle with
+    /// `member`, in first-seen order.
+    pub fn get_co_members(env: Env, member: Address) -> Vec<Address> {
+        let count: u32 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::CoMemberCount(member.clone()))
+            .unwrap_or(0);
+        let mut members = Vec::new(&env);
+        for index in 0..count {
+            let key = DataKey::CoMemberAt(member.clone(), index);
+            let co_member: Address = env
+                .storage()
+                .persistent()
+                .get(&key)
+                .unwrap_or_else(|| panic_with_error!(&env, Error::SocialGraphIncomplete));
+            extend_persistent_long(&env, &key);
+            members.push_back(co_member);
+        }
+        extend_persistent_long(&env, &DataKey::CoMemberCount(member));
+        members
+    }
+
+    /// Anyone: number of circles shared by `member` and `co_member`.
+    pub fn shared_circles(env: Env, member: Address, co_member: Address) -> u32 {
+        let key = DataKey::SharedCircles(member, co_member);
+        let count = env.storage().persistent().get(&key).unwrap_or(0);
+        if count > 0 {
+            extend_persistent_long(&env, &key);
+        }
+        count
+    }
+
     /// Anyone: returns `true` if `address` is currently an authorized reporter.
     pub fn is_reporter(env: Env, address: Address) -> bool {
         let key = DataKey::Reporter(address);
@@ -624,6 +725,9 @@ mod test_attestation;
 
 #[cfg(test)]
 mod test_tiers;
+
+#[cfg(test)]
+mod test_social_graph;
 
 #[cfg(test)]
 mod test_events;

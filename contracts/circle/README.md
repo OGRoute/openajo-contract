@@ -8,6 +8,8 @@ cycle. Each cycle, one member receives the whole pot, until everyone has had a
 turn. A missed contribution is taken from the member's deposit. A member whose
 deposit cannot cover a miss is marked defaulted, skipped in the rotation and
 reported to the [`reputation`](../reputation/README.md) contract.
+As members join an open circle, the contract records their co-membership links
+and shared-circle counts in the reputation contract's social graph.
 
 A circle moves through these states:
 

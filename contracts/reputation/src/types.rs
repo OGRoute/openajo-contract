@@ -27,6 +27,16 @@ pub enum DataKey {
     TierThresholds,
     /// Last tier observed for a member, used to publish tier-change events.
     MemberTier(Address),
+    /// Number of addresses in a member's social-graph adjacency list.
+    CoMemberCount(Address),
+    /// One member in an adjacency list, keyed by zero-based position.
+    CoMemberAt(Address, u32),
+    /// Whether an adjacency entry already exists.
+    CoMemberIndex(Address, Address),
+    /// Number of circles shared by an ordered pair.
+    SharedCircles(Address, Address),
+    /// Idempotency marker for a reporter/context/member pair.
+    ReportedCoMembership(Address, u64, Address, Address),
 }
 
 /// Legacy record shape, kept for in-place migration when `get_reputation` reads

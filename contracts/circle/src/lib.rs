@@ -134,6 +134,13 @@ pub const MAX_CIRCLE_DESCRIPTION_BYTES: u32 = 256;
 pub trait ReputationIface {
     fn report_completion(env: Env, reporter: Address, member: Address, context: u64);
     fn report_default(env: Env, reporter: Address, member: Address, context: u64);
+    fn record_co_memberships(
+        env: Env,
+        reporter: Address,
+        member: Address,
+        co_members: Vec<Address>,
+        context: u64,
+    );
     /// A member's reputation score on a 0–100 scale, used by the `min_score`
     /// join gate (#263).
     fn get_score(env: Env, member: Address) -> u32;
@@ -1392,6 +1399,14 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
             &circle.deposit,
         );
     }
+    let config = storage::read_config(&env);
+    let reputation = ReputationClient::new(&env, &config.reputation);
+    reputation.record_co_memberships(
+        &env.current_contract_address(),
+        &member,
+        &members,
+        &(circle_id as u64),
+    );
     members.push_back(member.clone());
     storage::write_members(&env, circle_id, &members);
     storage::write_member(&env, circle_id, &member, &MemberState::new(circle.deposit));
@@ -1461,3 +1476,6 @@ mod test_issues_38_39_40_41;
 
 #[cfg(test)]
 mod test_token_auth;
+
+#[cfg(test)]
+mod test_social_graph;

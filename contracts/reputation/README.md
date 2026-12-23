@@ -94,6 +94,16 @@ Score-changing operations emit a `tier` event when a member's tier changes.
 After changing thresholds, anyone can call `refresh_tier(member)` to persist
 and emit any newly caused change.
 
+### Social graph
+
+When an allowed reporter records a circle's membership, `record_co_memberships`
+adds bidirectional co-member links and increments each pair's shared-circle
+count once per reporter and context. `get_co_members(member)` returns addresses
+in first-seen order; `shared_circles(member, co_member)` returns the pair count.
+The circle contract records each newly joined member against those already in
+the open circle. Graph records use the same long TTL window and refresh on
+reads and updates; archived records still require ledger restoration.
+
 ### Views
 
 Anyone can call these.
@@ -102,6 +112,8 @@ Anyone can call these.
 | --- | --- | --- |
 | `get_reputation(member) -> Reputation` | `member: Address`: whose record to read | The member's record; all zeroes if there is none |
 | `get_reputations(members) -> Vec<Reputation>` | `members: Vec<Address>`: up to 50 addresses | One record per address, in the same order |
+| `get_co_members(member) -> Vec<Address>` | `member: Address` | Co-members in first-seen order |
+| `shared_circles(member, co_member) -> u32` | Two member addresses | Number of shared circles |
 | `score(member) -> u32` | `member: Address`: whose score to read | Share of circles completed, in basis points (`0` to `10_000`); `0` if there is no history |
 | `is_reporter(address) -> bool` | `address: Address`: address to check | Whether the address is an allowed reporter |
 | `get_admin() -> Address` | none | The admin |
@@ -121,6 +133,8 @@ Keys are the variants of `DataKey` in [`src/types.rs`](src/types.rs).
 | `Reporter(address)` | persistent | `bool` | Whether the contract may report |
 | `RepV2(address)` | persistent | `Reputation` | A member's record |
 | `Rep(address)` | persistent | `ReputationV1` | Old record without timestamps; copied to `RepV2` on first read and no longer written |
+| `CoMemberAt(member, index)` | persistent | `Address` | Member's ordered co-member list |
+| `SharedCircles(member, co_member)` | persistent | `u32` | Pair's shared-circle count |
 
 Writing or reading a `RepV2` entry extends its lifetime to about 175 days once
 less than about 150 days remain. `Reporter` entries are extended to about 30
