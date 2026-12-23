@@ -158,7 +158,7 @@
                   "bool": false
                 },
                 {
-                  "u32": 1000
+                  "u32": 500
                 }
               ]
             }
@@ -1068,6 +1068,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "carried_pot"
+                    },
+                    "val": {
+                      "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "contribution"
                     },
                     "val": {
@@ -1100,11 +1108,9 @@
                   },
                   {
                     "key": {
-                      "symbol": "dispute_window_secs"
+                      "symbol": "description"
                     },
-                    "val": {
-                      "u64": "0"
-                    }
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -1124,10 +1130,44 @@
                   },
                   {
                     "key": {
+                      "symbol": "invite_hash"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "invite_only"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
-                      "u32": 1000
+                      "u32": 500
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "max_defaults"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "max_misses"
+                    },
+                    "val": {
+                      "u32": 0
                     }
                   },
                   {
@@ -1135,6 +1175,20 @@
                       "symbol": "meta"
                     },
                     "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "min_score"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "name"
+                    },
+                    "val": {
+                      "bytes": ""
+                    }
                   },
                   {
                     "key": {
@@ -1253,6 +1307,30 @@
                   },
                   {
                     "key": {
+                      "symbol": "exited"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "misses"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -1308,6 +1386,30 @@
                   },
                   {
                     "key": {
+                      "symbol": "exited"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "misses"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -1359,6 +1461,30 @@
                     },
                     "val": {
                       "i128": "0"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "exited"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "misses"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
                     }
                   },
                   {
@@ -1476,6 +1602,20 @@
                           },
                           {
                             "key": {
+                              "symbol": "creation_fee"
+                            },
+                            "val": {
+                              "i128": "0"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "creation_fee_token"
+                            },
+                            "val": "void"
+                          },
+                          {
+                            "key": {
                               "symbol": "fee_bps"
                             },
                             "val": {
@@ -1488,6 +1628,14 @@
                             },
                             "val": {
                               "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "min_contribution"
+                            },
+                            "val": {
+                              "i128": "0"
                             }
                           },
                           {

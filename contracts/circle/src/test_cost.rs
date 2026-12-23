@@ -12,7 +12,7 @@
 
 extern crate std;
 
-use crate::test::{setup, Fixture, CONTRIB, DEPOSIT, PERIOD};
+use crate::test_utils::{setup, Fixture, CONTRIB, DEPOSIT, PERIOD};
 use soroban_sdk::{
     testutils::{Address as _, Ledger},
     Address, Env,
@@ -69,7 +69,7 @@ fn measure() -> Vec<Cost> {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -91,7 +91,7 @@ fn measure() -> Vec<Cost> {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,

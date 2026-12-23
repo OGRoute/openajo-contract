@@ -2,7 +2,7 @@
 
 use crate::{
     errors::Error,
-    types::{CircleParams, CircleStatus, MemberState},
+    types::{CircleStatus, MemberState},
     CircleContract, CircleContractClient, MIN_PERIOD_SECS,
 };
 use soroban_sdk::{
@@ -12,91 +12,10 @@ use soroban_sdk::{
     vec, Address, Env, IntoVal, Symbol, Val, Vec,
 };
 
-pub(crate) const CONTRIB: i128 = 100;
-pub(crate) const DEPOSIT: i128 = 150;
-pub(crate) const PERIOD: u64 = 3600;
-
-pub(crate) struct Fixture<'a> {
-    pub(crate) env: Env,
-    pub(crate) client: CircleContractClient<'a>,
-    pub(crate) rep: reputation::ReputationContractClient<'a>,
-    pub(crate) token: TokenClient<'a>,
-    pub(crate) members: [Address; 3],
-}
-
-/// Registers reputation + circle + a SAC token, wires the reporter, funds
-/// three members with 1_000 units each.
-pub(crate) fn setup<'a>() -> Fixture<'a> {
-    let env = Env::default();
-    env.mock_all_auths();
-    let admin = Address::generate(&env);
-
-    let rep_id = env.register(reputation::ReputationContract, ());
-    let rep = reputation::ReputationContractClient::new(&env, &rep_id);
-    rep.initialize(&admin);
-
-    let circle_id = env.register(CircleContract, ());
-    let client = CircleContractClient::new(&env, &circle_id);
-    client.initialize(&admin, &rep_id);
-    rep.set_reporter(&admin, &circle_id, &true);
-
-    let sac = env.register_stellar_asset_contract_v2(admin.clone());
-    let token = TokenClient::new(&env, &sac.address());
-    let mint = StellarAssetClient::new(&env, &sac.address());
-
-    let members = [
-        Address::generate(&env),
-        Address::generate(&env),
-        Address::generate(&env),
-    ];
-    for m in members.iter() {
-        mint.mint(m, &1_000);
-    }
-
-    Fixture {
-        env,
-        client,
-        rep,
-        token,
-        members,
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) fn params(token: &Address, size: u32) -> CircleParams {
-    CircleParams {
-        token: token.clone(),
-        contribution: CONTRIB,
-        deposit: DEPOSIT,
-        size,
-        period_secs: PERIOD,
-    }
-}
-
-pub(crate) fn create_full_circle(f: &Fixture) -> u32 {
-    let [a, b, c] = &f.members;
-    let id = f.client.create_circle(
-        a,
-        &f.token.address,
-        &CONTRIB,
-        &DEPOSIT,
-        &3,
-        &PERIOD,
-        &None,
-        &0u64,
-        &false,
-        &false,
-        &0u32,
-    );
-    f.client.join(&id, b);
-    f.client.join(&id, c);
-    id
-}
-
-pub(crate) fn advance_past_deadline(f: &Fixture, id: u32) {
-    let deadline = f.client.cycle_deadline(&id);
-    f.env.ledger().with_mut(|l| l.timestamp = deadline + 1);
-}
+use crate::test_utils::{
+    advance_past_deadline, create_full_circle, funded_member, params, setup, Fixture, CONTRIB,
+    DEPOSIT, PERIOD,
+};
 
 // ---- Happy path -----------------------------------------------------------
 
@@ -345,7 +264,7 @@ fn leave_refunds_and_cancel_refunds_all() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -377,7 +296,7 @@ fn cancel_records_ended_at() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -409,7 +328,7 @@ fn cancel_zeroes_refunded_deposits() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -448,7 +367,7 @@ fn double_join_panics() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -497,7 +416,7 @@ fn contribute_on_open_circle_panics_bad_status() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -555,7 +474,7 @@ fn non_creator_cancel_panics() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -564,8 +483,10 @@ fn non_creator_cancel_panics() {
     f.client.cancel(&id, b);
 }
 
+// A sole creator may leave, which cancels the circle (#37). With anyone else
+// in it the creator still cannot walk out.
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn creator_leave_panics() {
     let f = setup();
     let a = &f.members[0];
@@ -577,11 +498,12 @@ fn creator_leave_panics() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
     );
+    f.client.join(&id, &f.members[1]);
     f.client.leave(&id, a);
 }
 
@@ -602,7 +524,7 @@ fn create_bad_params_panics() {
         &0u64,
         &false,
         &false,
-        &0u32,
+        &0,
     );
 }
 
@@ -619,7 +541,7 @@ fn zero_deposit_create_and_join_need_no_balance() {
         &2,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -644,7 +566,7 @@ fn create_zero_contribution_panics() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -664,7 +586,7 @@ fn create_negative_deposit_panics() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -684,7 +606,7 @@ fn create_size_one_panics() {
         &1,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -704,7 +626,7 @@ fn create_short_period_panics() {
         &3,
         &(MIN_PERIOD_SECS - 1),
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -723,7 +645,7 @@ fn create_min_contribution_accepted() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -743,12 +665,13 @@ fn create_zero_deposit_accepted() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
     );
     assert_eq!(f.client.get_circle(&id).deposit, 0);
+    assert_eq!(f.client.get_circle(&id).grace_secs, 0);
     assert_eq!(f.token.balance(a), 1_000);
 }
 
@@ -764,7 +687,7 @@ fn create_min_size_accepted() {
         &2,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -784,12 +707,28 @@ fn create_min_period_accepted() {
         &3,
         &MIN_PERIOD_SECS,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
     );
     assert_eq!(f.client.get_circle(&id).period_secs, MIN_PERIOD_SECS);
+}
+
+#[test]
+fn create_circle_with_params_uses_bundle_and_defaults() {
+    let f = setup();
+    let a = &f.members[0];
+    let id = f
+        .client
+        .create_circle_with_params(a, &params(&f.env, &f.token.address, 3));
+    let circle = f.client.get_circle(&id);
+    assert_eq!(circle.contribution, CONTRIB);
+    assert_eq!(circle.deposit, DEPOSIT);
+    assert_eq!(circle.size, 3);
+    assert_eq!(circle.period_secs, PERIOD);
+    assert_eq!(circle.keeper_reward_bps, 0);
+    assert_eq!(f.token.balance(a), 1_000 - DEPOSIT);
 }
 
 #[test]
@@ -846,7 +785,7 @@ fn join_cancelled_circle_panics_bad_status() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -886,7 +825,7 @@ fn leave_by_non_member_panics_not_member() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -972,7 +911,7 @@ fn create_circle_requires_creator_auth() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -991,7 +930,7 @@ fn create_circle_requires_creator_auth() {
                     DEPOSIT,
                     3u32,
                     PERIOD,
-                    Option::<soroban_sdk::BytesN<32>>::None,
+                    None::<soroban_sdk::BytesN<32>>,
                     0u64,
                     false,
                     false,
@@ -1016,7 +955,7 @@ fn create_circle_zero_deposit_requires_creator_auth() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1036,7 +975,7 @@ fn create_circle_zero_deposit_requires_creator_auth() {
                     0i128,
                     3u32,
                     PERIOD,
-                    Option::<soroban_sdk::BytesN<32>>::None,
+                    None::<soroban_sdk::BytesN<32>>,
                     0u64,
                     false,
                     false,
@@ -1061,7 +1000,7 @@ fn join_requires_member_auth() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1093,7 +1032,7 @@ fn leave_requires_member_auth() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1128,7 +1067,7 @@ fn cancel_requires_creator_auth() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1231,10 +1170,10 @@ fn grace_period_delays_slashing_through_its_boundary() {
         &PERIOD,
         &grace_secs,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -1281,10 +1220,10 @@ fn member_can_contribute_during_grace_without_being_slashed() {
         &PERIOD,
         &grace_secs,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -1316,7 +1255,7 @@ fn min_size_two_member_lifecycle() {
         &2,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1377,7 +1316,7 @@ fn zero_deposit_lifecycle_miss_defaults_immediately() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1465,7 +1404,7 @@ fn cancel_immediately_after_creation_refunds_the_creator() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1586,7 +1525,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1600,7 +1539,7 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
         &2,
         &P2,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1733,16 +1672,6 @@ fn concurrent_circles_with_overlapping_members_stay_isolated() {
     assert_eq!(f.rep.get_reputation(c).completed, 2);
 }
 
-// ---- Extra members --------------------------------------------------------
-
-/// A fresh address funded with 1_000 units, for scenarios needing more than
-/// the fixture's three members.
-pub(crate) fn funded_member(f: &Fixture) -> Address {
-    let m = Address::generate(&f.env);
-    StellarAssetClient::new(&f.env, &f.token.address).mint(&m, &1_000);
-    m
-}
-
 // ---- Partial slashes leading to default -----------------------------------
 
 #[test]
@@ -1763,7 +1692,7 @@ fn partial_slash_then_default_on_second_miss_with_fractional_deposit() {
         &4,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1866,7 +1795,7 @@ fn leave_preserves_join_order_of_remaining_members() {
         &5,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -1944,7 +1873,7 @@ fn rejoin_after_leaving_starts_fresh_at_the_end() {
         &4,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2015,7 +1944,7 @@ fn remove_member_refunds_exactly_and_preserves_order() {
         &4,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2062,7 +1991,7 @@ fn remove_member_emits_event() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2101,7 +2030,7 @@ fn remove_member_requires_creator_auth() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2137,7 +2066,7 @@ fn non_creator_remove_member_panics_not_creator() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2169,7 +2098,7 @@ fn creator_cannot_remove_self() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2191,7 +2120,7 @@ fn remove_member_non_member_panics_not_member() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2333,7 +2262,7 @@ fn create_with_insufficient_balance_reverts_atomically() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2365,7 +2294,7 @@ fn create_with_insufficient_balance_reverts_atomically() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2385,7 +2314,7 @@ fn join_with_insufficient_balance_reverts_atomically() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2495,7 +2424,7 @@ fn settle_cycle_on_cancelled_circle_panics_bad_status() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2553,6 +2482,9 @@ fn member_state(deposit_remaining: i128, received: bool, defaulted: bool) -> Mem
         deposit_remaining,
         received,
         defaulted,
+        misses: 0,
+        exited: false,
+        prepaid_cycles: 0,
     }
 }
 
@@ -2572,7 +2504,7 @@ fn views_match_state_at_every_lifecycle_stage() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2654,7 +2586,11 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(
         f.client.get_member(&id, c),
-        member_state(DEPOSIT - CONTRIB, false, false)
+        // c missed cycle 0.
+        MemberState {
+            misses: 1,
+            ..member_state(DEPOSIT - CONTRIB, false, false)
+        }
     );
 
     // Settle cycle 1 early, everyone paid: b receives.
@@ -2674,7 +2610,11 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(
         f.client.get_member(&id, c),
-        member_state(DEPOSIT - CONTRIB, false, false)
+        // c missed cycle 0.
+        MemberState {
+            misses: 1,
+            ..member_state(DEPOSIT - CONTRIB, false, false)
+        }
     );
 
     // Complete: c receives the last pot, deposits are returned, the cycle
@@ -2697,7 +2637,14 @@ fn views_match_state_at_every_lifecycle_stage() {
     );
     assert_eq!(f.client.get_members(&id), all);
     for m in f.members.iter() {
-        assert_eq!(f.client.get_member(&id, m), member_state(0, true, false));
+        let misses = u32::from(m == c);
+        assert_eq!(
+            f.client.get_member(&id, m),
+            MemberState {
+                misses,
+                ..member_state(0, true, false)
+            }
+        );
     }
     assert_eq!(f.token.balance(&f.client.address), 0);
 }
@@ -2822,16 +2769,16 @@ fn create_circle_extends_persistent_ttl() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
     );
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Members(id),
-        crate::types::DataKey::Member(id, a.clone()),
-        crate::types::DataKey::OpenCircles(a.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Members(id),
+        crate::storage::DataKey::Member(id, a.clone()),
+        crate::storage::DataKey::OpenCircles(a.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2856,16 +2803,16 @@ fn join_extends_persistent_ttl() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
     );
     f.client.join(&id, b);
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Members(id),
-        crate::types::DataKey::Member(id, b.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Members(id),
+        crate::storage::DataKey::Member(id, b.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2887,14 +2834,14 @@ fn leave_extends_persistent_ttl() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
     );
     f.client.join(&id, b);
     f.client.leave(&id, b);
-    let key = crate::types::DataKey::Members(id);
+    let key = crate::storage::DataKey::Members(id);
     let ttl = f.env.as_contract(&f.client.address, || {
         f.env.storage().persistent().get_ttl(&key)
     });
@@ -2914,7 +2861,7 @@ fn cancel_extends_persistent_ttl() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -2922,10 +2869,10 @@ fn cancel_extends_persistent_ttl() {
     f.client.join(&id, b);
     f.client.cancel(&id, a);
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Member(id, a.clone()),
-        crate::types::DataKey::Member(id, b.clone()),
-        crate::types::DataKey::OpenCircles(a.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Member(id, a.clone()),
+        crate::storage::DataKey::Member(id, b.clone()),
+        crate::storage::DataKey::OpenCircles(a.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2944,13 +2891,13 @@ fn settle_cycle_extends_persistent_ttl() {
     }
     f.client.settle_cycle(&id, &f.members[0]);
     for m in f.members.iter() {
-        let key = crate::types::DataKey::Member(id, m.clone());
+        let key = crate::storage::DataKey::Member(id, m.clone());
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
         });
         assert!(ttl >= 518_400, "settle_cycle did not extend persistent TTL");
     }
-    let key = crate::types::DataKey::Circle(id);
+    let key = crate::storage::DataKey::Circle(id);
     let ttl = f.env.as_contract(&f.client.address, || {
         f.env.storage().persistent().get_ttl(&key)
     });
@@ -2972,14 +2919,14 @@ fn paid_flags_removed_after_settlement() {
     f.client.settle_cycle(&id, &f.members[0]);
 
     // After settlement the Paid flags for cycle 0 must be absent from
-    // temporary storage.  `as_contract` runs the closure in the circle
-    // contract's storage context so we can inspect its temporary keys.
-    use crate::types::DataKey;
+    // persistent storage.  `as_contract` runs the closure in the circle
+    // contract's storage context so we can inspect its persistent keys.
+    use crate::storage::DataKey;
     for m in [a, b, c] {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
                 .storage()
-                .temporary()
+                .persistent()
                 .has(&DataKey::Paid(id, 0, m.clone()))
         });
         assert!(
@@ -3001,13 +2948,13 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
 
-    use crate::types::DataKey;
+    use crate::storage::DataKey;
     // Flags for the two payers must be gone.
     for m in [a, b] {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
                 .storage()
-                .temporary()
+                .persistent()
                 .has(&DataKey::Paid(id, 0, m.clone()))
         });
         assert!(
@@ -3019,7 +2966,7 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     let c_absent = f.env.as_contract(&f.client.address, || {
         !f.env
             .storage()
-            .temporary()
+            .persistent()
             .has(&DataKey::Paid(id, 0, c.clone()))
     });
     assert!(c_absent);
@@ -3038,25 +2985,45 @@ fn settle_cycle_emits_settle_event_all_paid() {
     }
     f.client.settle_cycle(&id, &f.members[0]);
 
-    // Trying to swap a (received) with b should fail.
-    let r = f.client.try_swap_positions(&id, a, b);
-    assert_eq!(r, Err(Ok(crate::errors::Error::CannotSwap.into())));
+    let settle_topics: Vec<Val> = vec![
+        &f.env,
+        symbol_short!("circle").into_val(&f.env),
+        symbol_short!("settle").into_val(&f.env),
+    ];
+    let settle_data = (
+        id,
+        0u32,
+        soroban_sdk::vec![&f.env, a.clone(), b.clone(), c.clone()],
+        0i128,
+        Some(a.clone()),
+    )
+        .into_val(&f.env);
 
-    let r2 = f.client.try_swap_positions(&id, b, a);
-    assert_eq!(r2, Err(Ok(crate::errors::Error::CannotSwap.into())));
-
-    // c with b is fine (neither received nor defaulted).
-    f.client.swap_positions(&id, b, c);
+    // settle_cycle emits: payout, then settle (all paid, no slashes).
+    let payout_topics: Vec<Val> = vec![
+        &f.env,
+        symbol_short!("circle").into_val(&f.env),
+        symbol_short!("payout").into_val(&f.env),
+    ];
+    let payout_data = (id, a.clone(), 3 * CONTRIB, 0u32, 0i128).into_val(&f.env);
+    let expected = vec![
+        &f.env,
+        (f.client.address.clone(), payout_topics, payout_data),
+        (f.client.address.clone(), settle_topics, settle_data),
+    ];
+    assert_eq!(
+        f.env.events().all().filter_by_contract(&f.client.address),
+        expected
+    );
 }
 
 #[test]
-fn swap_positions_rejects_defaulted_member() {
+fn settle_cycle_emits_settle_event_with_slash() {
     let f = setup();
     let [a, b, c] = &f.members;
     let id = create_full_circle(&f);
 
-    // Cycle 0: a and b pay; c misses twice to default.
-    // Cycle 0: c misses, slashed 100/150.
+    // c misses cycle 0; a and b pay.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
@@ -3129,7 +3096,7 @@ fn settle_cycle_emits_settle_event_no_recipient() {
         &2,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -3231,7 +3198,7 @@ fn is_member_true_for_member_false_for_non_member() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -3256,7 +3223,7 @@ fn is_member_false_after_leave() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -3297,14 +3264,95 @@ fn has_paid_true_after_contribute() {
     let [a, b, c] = &f.members;
     let id = create_full_circle(&f);
 
-    // Cycle 0: a and b pay, c misses → c slashed but not yet defaulted (deposit 150 > contrib 100).
+    f.client.contribute(&id, a);
+    assert!(f.client.has_paid(&id, a));
+    assert!(!f.client.has_paid(&id, b));
+    assert!(!f.client.has_paid(&id, c));
+
+    f.client.contribute(&id, b);
+    assert!(f.client.has_paid(&id, b));
+}
+
+#[test]
+fn has_paid_false_for_next_cycle_after_settlement() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let id = create_full_circle(&f);
+
+    for m in f.members.iter() {
+        f.client.contribute(&id, m);
+    }
+    f.client.settle_cycle(&id, &f.members[0]);
+    // Cycle advanced to 1; nobody has paid cycle 1 yet.
+    assert_eq!(f.client.get_circle(&id).current_cycle, 1);
+    assert!(!f.client.has_paid(&id, a));
+    assert!(!f.client.has_paid(&id, b));
+    assert!(!f.client.has_paid(&id, c));
+}
+
+#[test]
+fn has_paid_correct_across_multiple_cycles() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let id = create_full_circle(&f);
+
+    // Cycle 0: a and b pay; c skips (deadline settle).
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    assert!(f.client.has_paid(&id, a));
+    assert!(f.client.has_paid(&id, b));
+    assert!(!f.client.has_paid(&id, c));
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, &f.members[0]);
+
+    // Cycle 1: has_paid resets; c can contribute again (deposit 50 left).
+    assert!(!f.client.has_paid(&id, a));
+    assert!(!f.client.has_paid(&id, b));
+    f.client.contribute(&id, a);
+    assert!(f.client.has_paid(&id, a));
+    assert!(!f.client.has_paid(&id, b));
+}
+
+// ---- Issue #47: swap positions --------------------------------------------
+
+#[test]
+fn swap_positions_rejects_member_who_already_received() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let id = create_full_circle(&f);
+
+    // Settle cycle 0 so a has received.
+    for m in f.members.iter() {
+        f.client.contribute(&id, m);
+    }
+    f.client.settle_cycle(&id, &f.members[0]);
+    assert!(f.client.get_member(&id, a).received);
+
+    // Trying to swap a (received) with b should fail.
+    let r = f.client.try_swap_positions(&id, a, b);
+    assert_eq!(r, Err(Ok(crate::errors::Error::CannotSwap.into())));
+
+    let r2 = f.client.try_swap_positions(&id, b, a);
+    assert_eq!(r2, Err(Ok(crate::errors::Error::CannotSwap.into())));
+
+    // c with b is fine (neither received nor defaulted).
+    f.client.swap_positions(&id, b, c);
+}
+
+#[test]
+fn swap_positions_rejects_defaulted_member() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let id = create_full_circle(&f);
+
+    // Cycle 0: a and b pay; c misses twice to default.
+    // Cycle 0: c misses, slashed 100/150.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
-    assert!(!f.client.get_member(&id, c).defaulted);
 
-    // Cycle 1: a and b pay again, c misses again → remaining deposit 50 < contrib 100, c defaults.
+    // Cycle 1: c misses again, 50 slashed, defaulted.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
@@ -3385,7 +3433,7 @@ fn meta_stored_and_returned() {
         &0u64,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.meta, Some(meta));
@@ -3420,7 +3468,7 @@ fn start_at_delays_activation_timestamp() {
         &future,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c); // fills the circle
@@ -3451,7 +3499,7 @@ fn start_at_in_past_uses_now() {
         &past,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -3479,7 +3527,7 @@ fn contribute_blocked_before_start_at() {
         &future,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -3516,10 +3564,10 @@ fn create_circle_before_initialize_panics() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
 }
 
@@ -3539,7 +3587,7 @@ fn keeper_receives_reward_from_slashes_not_from_contributions() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &KEEPER_BPS,
@@ -3570,7 +3618,8 @@ fn keeper_receives_reward_from_slashes_not_from_contributions() {
 
 #[test]
 fn keeper_reward_is_zero_when_no_slashes_occur() {
-    const KEEPER_BPS: u32 = 1_000; // 10 %
+    // 5 % — the maximum `keeper_reward_bps` the cap (#218) allows.
+    const KEEPER_BPS: u32 = 500;
     let f = setup();
     let [a, b, c] = &f.members;
     let keeper = Address::generate(&f.env); // unfunded: starts at 0
@@ -3582,7 +3631,7 @@ fn keeper_reward_is_zero_when_no_slashes_occur() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &KEEPER_BPS,
@@ -3619,7 +3668,7 @@ fn auto_settle_triggers_when_last_active_member_pays() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &true, // auto_settle
         &false,
         &0u32,
@@ -3650,7 +3699,7 @@ fn auto_settle_does_not_fire_when_not_all_paid() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &true,
         &false,
         &0u32,
@@ -3678,7 +3727,7 @@ fn randomize_order_still_ensures_every_member_receives_once() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &true, // randomize_order
         &0u32,
@@ -3714,7 +3763,7 @@ fn set_payout_order_changes_recipient_sequence() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -3772,7 +3821,7 @@ fn set_payout_order_with_wrong_length_panics() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -3797,7 +3846,7 @@ fn set_payout_order_after_first_cycle_panics() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,

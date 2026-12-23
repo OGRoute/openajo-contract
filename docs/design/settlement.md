@@ -13,7 +13,8 @@ Settlement is allowed once either condition holds:
 * the **deadline and grace period have passed**:
   `now > started_at + (cycle + 1) × period_secs + grace_secs`.
 
-If neither is true, the call reverts with `NotDue`. This is what lets an
+If neither is true, the call reverts with `NotDue`. `settle_if_due` applies the
+same rule (for `auto_settle` circles) but returns `false` instead of reverting. This is what lets an
 honest circle settle early the instant everyone has contributed, while giving
 unpaid members the configured grace period to contribute before slashing. A
 member may still contribute during this period, up until settlement occurs.
@@ -29,10 +30,18 @@ For each active (non-defaulted) member:
 
 * **Paid this cycle** → their escrowed contribution joins the pot, and they are
   remembered as a payer.
+* **Prepaid this cycle** (#41) → a prepaid cycle applied when the cycle became
+  current counts exactly like paid above; if a prepaid balance somehow reaches
+  settlement unapplied, settlement consumes one instead of slashing.
 * **Did not pay** → the contract slashes `min(deposit_remaining, contribution)`
   into the pot, emits `slash`, and if the slash fell short of the contribution,
   marks them `defaulted`, emits `default`, and reports the default to
   `reputation`. See [Deposits, slashing & default](deposits-and-default.md).
+  Each miss also increments the member's `misses`. If the circle sets
+  `max_misses` and the member has now reached it (without defaulting), the rest
+  of their deposit is returned, they are marked `exited`, `exited` is emitted
+  and a default is reported to `reputation`. Exited members are skipped from
+  here on exactly like defaulted ones.
 
 ### 2. Pay the recipient
 
@@ -56,9 +65,13 @@ members joined, skipping anyone who has already been paid or has defaulted.
 ### 3. Advance or complete
 
 If any active member still has not received, the cycle counter increments and the
-circle stays `Active`. If every non-defaulted member has now received, the circle
+circle stays `Active` — and each member's prepaid balance (#41) is applied to the
+new current cycle, so prepaid members are already marked paid when it opens.
+If every non-defaulted member has now received, the circle
 **completes**: each non-defaulted member's remaining deposit is refunded, a
-completion is reported to `reputation` for each, and a `complete` event fires.
+completion is reported to `reputation` for each, any unconsumed prepaid balance
+is refunded to its member (a shortened rotation may never reach the prepaid
+cycles), and a `complete` event fires.
 
 ## The no-recipient edge case
 

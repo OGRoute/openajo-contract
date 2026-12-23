@@ -7,12 +7,11 @@
 //! the reputation crate check the reporter rules; these check that running
 //! actual circles produces an accumulating, per-address record.
 
-use crate::test::{
+use crate::test_utils::{
     advance_past_deadline, create_full_circle, funded_member, setup, Fixture, CONTRIB, DEPOSIT,
     PERIOD,
 };
-use crate::types::CircleStatus;
-use crate::types::MemberState;
+use crate::types::{CircleStatus, MemberState};
 use soroban_sdk::Address;
 
 /// Runs a circle to completion with every member paying every cycle.
@@ -92,7 +91,7 @@ fn a_cancelled_circle_records_nothing() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -100,7 +99,7 @@ fn a_cancelled_circle_records_nothing() {
     f.client.join(&id, b);
     f.client.cancel(&id, a);
 
-    // Cancelling is not an outcome â€” nobody completed and nobody defaulted.
+    // Cancelling is not an outcome — nobody completed and nobody defaulted.
     for m in f.members.iter() {
         let rep = f.rep.get_reputation(m);
         assert_eq!(rep.completed, 0);
@@ -121,7 +120,7 @@ fn leaving_before_activation_records_nothing() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -152,7 +151,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
         &2,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -180,6 +179,9 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: DEPOSIT,
             received: false,
             defaulted: false,
+            misses: 0,
+            exited: false,
+            prepaid_cycles: 0,
         }
     );
     assert_eq!(f.client.get_circle(&circle_b).slashed_total, 0);
@@ -200,6 +202,10 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: 0,
             received: false,
             defaulted: true,
+            // Missed cycles 0 and 1.
+            misses: 2,
+            exited: false,
+            prepaid_cycles: 0,
         }
     );
     assert_eq!(f.rep.get_reputation(c).defaulted, 1);
@@ -216,6 +222,9 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             deposit_remaining: DEPOSIT,
             received: false,
             defaulted: false,
+            misses: 0,
+            exited: false,
+            prepaid_cycles: 0,
         }
     );
 
@@ -236,6 +245,9 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
                 deposit_remaining: 0,
                 received: true,
                 defaulted: false,
+                misses: 0,
+                exited: false,
+                prepaid_cycles: 0,
             }
         );
     }
@@ -307,7 +319,7 @@ fn each_member_is_reported_exactly_once_per_circle() {
     let d = funded_member(&f);
     let everyone = [a, b, c, &d];
 
-    // Circle 1 â€” default before receiving. c misses cycles 0 and 1; the
+    // Circle 1 — default before receiving. c misses cycles 0 and 1; the
     // second miss exhausts the deposit. a and b complete.
     let before = records(&f, &everyone);
     let id = create_full_circle(&f);
@@ -324,7 +336,7 @@ fn each_member_is_reported_exactly_once_per_circle() {
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
     assert_reported(&f, &everyone, &before, &[Some(C), Some(C), Some(D), None]);
 
-    // Circle 2 â€” default after receiving. a collects in cycle 0, then misses
+    // Circle 2 — default after receiving. a collects in cycle 0, then misses
     // cycles 1 and 2. a gets a default and no completion.
     let before = records(&f, &everyone);
     let id = create_full_circle(&f);
@@ -342,7 +354,7 @@ fn each_member_is_reported_exactly_once_per_circle() {
     assert!(f.client.get_member(&id, a).received);
     assert_reported(&f, &everyone, &before, &[Some(D), Some(C), Some(C), None]);
 
-    // Circle 3 â€” zero deposit, four members. d misses cycle 0 and defaults
+    // Circle 3 — zero deposit, four members. d misses cycle 0 and defaults
     // at once; later settlements skip d and must not report d again.
     let before = records(&f, &everyone);
     let id = f.client.create_circle(
@@ -353,7 +365,7 @@ fn each_member_is_reported_exactly_once_per_circle() {
         &4,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,
@@ -379,7 +391,7 @@ fn each_member_is_reported_exactly_once_per_circle() {
         &[Some(C), Some(C), Some(C), Some(D)],
     );
 
-    // Circle 4 â€” defaults leave nobody to pay. Deposit 50 < contribution:
+    // Circle 4 — defaults leave nobody to pay. Deposit 50 < contribution:
     // after a collects in cycle 0, b and c both miss cycle 1 and default in
     // the same settlement, so the pot is refunded to a and the circle ends.
     let before = records(&f, &everyone);
@@ -391,7 +403,7 @@ fn each_member_is_reported_exactly_once_per_circle() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
         &0u32,

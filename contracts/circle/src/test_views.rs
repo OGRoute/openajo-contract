@@ -2,8 +2,8 @@
 
 extern crate std;
 
-use crate::test::{
-    advance_past_deadline, create_full_circle, funded_member, setup, CONTRIB, DEPOSIT, PERIOD,
+use crate::test_utils::{
+    advance_past_deadline, create_full_circle, setup, CONTRIB, DEPOSIT, PERIOD,
 };
 
 // ---- get_unpaid ------------------------------------------------------------
@@ -107,10 +107,10 @@ fn next_recipient_skips_defaulted_members() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -187,10 +187,10 @@ fn is_due_false_for_open_circle() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     assert!(!f.client.is_due(&id));
 }
@@ -212,41 +212,33 @@ fn is_due_false_for_completed_circle() {
 
 #[test]
 fn is_due_ignores_defaulted_members_when_all_active_paid() {
-    // Use a 4-member circle so the circle is still active after c defaults over 2 cycles.
     let f = setup();
     let [a, b, c] = &f.members;
-    let d = funded_member(&f);
+    // Deposit 50 < contribution, so c defaults on its first miss while the
+    // circle still has b left to pay.
     let id = f.client.create_circle(
         a,
         &f.token.address,
         &CONTRIB,
-        &DEPOSIT,
-        &4,
+        &50,
+        &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
-    f.client.join(&id, &d);
-    // Default c over two missed cycles (c misses; deposit 150-100-50=0 → defaulted on cycle 1).
-    for _ in 0..2 {
-        f.client.contribute(&id, a);
-        f.client.contribute(&id, b);
-        f.client.contribute(&id, &d);
-        advance_past_deadline(&f, id);
-        f.client.settle_cycle(&id, &f.members[0]);
-    }
-    assert!(f.client.get_member(&id, c).defaulted);
-    // Cycle 2 is active. a (received), b (received), d (not yet received) are non-defaulted.
-    // All non-defaulted non-received members: only d needs to pay.
-    // Actually for is_due: ALL non-defaulted members (including a, b) must have paid.
     f.client.contribute(&id, a);
     f.client.contribute(&id, b);
-    f.client.contribute(&id, &d);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, &f.members[0]);
+    assert!(f.client.get_member(&id, c).defaulted);
+    // Cycle 1: only a and b are active. Both pay → due before the deadline.
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
     assert!(f.client.is_due(&id));
 }
 
@@ -288,10 +280,10 @@ fn pot_preview_caps_slash_at_deposit_when_deposit_is_less_than_contribution() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
@@ -326,38 +318,33 @@ fn pot_preview_partial_deposit_slash() {
 
 #[test]
 fn pot_preview_excludes_defaulted_members() {
-    // Use a 4-member circle so the circle is still active after c defaults over 2 cycles.
     let f = setup();
     let [a, b, c] = &f.members;
-    let d = funded_member(&f);
+    // Deposit 50 < contribution, so c defaults on its first miss while the
+    // circle still has b left to pay.
     let id = f.client.create_circle(
         a,
         &f.token.address,
         &CONTRIB,
-        &DEPOSIT,
-        &4,
+        &50,
+        &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
-    f.client.join(&id, &d);
-    // Default c over two missed cycles.
-    for _ in 0..2 {
-        f.client.contribute(&id, a);
-        f.client.contribute(&id, b);
-        f.client.contribute(&id, &d);
-        advance_past_deadline(&f, id);
-        f.client.settle_cycle(&id, &f.members[0]);
-    }
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, &f.members[0]);
     assert!(f.client.get_member(&id, c).defaulted);
-    // Cycle 2: none of a, b, d have paid yet; c is excluded from pot calculation.
-    // pot_preview = slash(a=100) + slash(b=100) + slash(d=100) = 300.
-    assert_eq!(f.client.pot_preview(&id), 3 * CONTRIB);
+    // Cycle 1: neither a nor b has paid yet; c is excluded.
+    // pot_preview = min(50, 100) [a] + min(50, 100) [b] = 100.
+    assert_eq!(f.client.pot_preview(&id), 100);
 }
 
 #[test]
@@ -374,10 +361,10 @@ fn pot_preview_zero_when_no_active_members_remain() {
         &3,
         &PERIOD,
         &None,
-        &0u64,
+        &0,
         &false,
         &false,
-        &0u32,
+        &0,
     );
     f.client.join(&id, b);
     f.client.join(&id, c);
