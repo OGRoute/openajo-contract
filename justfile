@@ -11,6 +11,11 @@ clippy:
 test:
     cargo test
 
+# Every public contract function has a doc comment.
+docs:
+    scripts/test-check-public-docs.sh
+    scripts/check-public-docs.sh
+
 # Needs the stellar CLI v25.2.0+ (soroban-sdk 28 refuses plain `cargo build`).
 build:
     stellar contract build
@@ -19,5 +24,5 @@ build:
 deny:
     cargo deny check licenses bans
 
-# fmt, clippy, test and wasm build, as in CI.
-check: fmt clippy test build
+# docs, fmt, clippy, test and wasm build, as in CI.
+check: docs fmt clippy test build
