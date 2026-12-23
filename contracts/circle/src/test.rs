@@ -2,8 +2,9 @@
 
 use crate::{
     errors::Error,
+    settlement::apply_fees,
     types::{CircleStatus, MemberState},
-    CircleContract, CircleContractClient, MIN_PERIOD_SECS,
+    CircleContract, CircleContractClient, MAX_KEEPER_REWARD_BPS, MIN_PERIOD_SECS,
 };
 use soroban_sdk::{
     symbol_short,
@@ -3867,4 +3868,78 @@ fn set_payout_order_after_first_cycle_panics() {
         a,
         &soroban_sdk::vec![&f.env, c.clone(), b.clone(), a.clone()],
     );
+}
+
+// ---- Fee split (#247) -----------------------------------------------------
+
+#[test]
+fn apply_fees_without_rates_pays_the_whole_pot() {
+    assert_eq!(apply_fees(300, 100, 0, 0), (0, 0, 300));
+    assert_eq!(apply_fees(0, 0, 500, 500), (0, 0, 0));
+}
+
+#[test]
+fn apply_fees_takes_protocol_fee_from_the_pot() {
+    // 5 % of 300.
+    assert_eq!(apply_fees(300, 0, 500, 0), (15, 0, 285));
+}
+
+#[test]
+fn apply_fees_takes_keeper_reward_from_slashes_only() {
+    // 5 % of the 100 slashed, not of the 300 pot.
+    assert_eq!(apply_fees(300, 100, 0, 500), (0, 5, 295));
+    // Nothing slashed, nothing for the keeper.
+    assert_eq!(apply_fees(300, 0, 0, 500), (0, 0, 300));
+    // 100 % takes every slashed unit and no contributions.
+    assert_eq!(apply_fees(300, 100, 0, 10_000), (0, 100, 200));
+}
+
+#[test]
+fn apply_fees_charges_protocol_fee_after_the_keeper_reward() {
+    // Keeper: 10 % of 1_000 = 100. Fee: 10 % of (3_000 - 100) = 290.
+    assert_eq!(apply_fees(3_000, 1_000, 1_000, 1_000), (290, 100, 2_610));
+}
+
+#[test]
+fn apply_fees_rounds_down_in_favour_of_the_recipient() {
+    // Keeper: 33 * 1 % = 0.33 -> 0. Fee: 99 * 1 % = 0.99 -> 0.
+    assert_eq!(apply_fees(99, 33, 100, 100), (0, 0, 99));
+    // Keeper: 199 * 1 % = 1.99 -> 1. Fee: 998 * 1 % = 9.98 -> 9.
+    assert_eq!(apply_fees(999, 199, 100, 100), (9, 1, 989));
+}
+
+#[test]
+fn settlement_pays_fee_and_keeper_reward_together() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let keeper = Address::generate(&f.env);
+    let fee_recipient = Address::generate(&f.env);
+    f.client.set_fee(&1_000, &fee_recipient);
+    let id = f.client.create_circle(
+        a,
+        &f.token.address,
+        &CONTRIB,
+        &DEPOSIT,
+        &3,
+        &PERIOD,
+        &None,
+        &0,
+        &false,
+        &false,
+        &MAX_KEEPER_REWARD_BPS,
+    );
+    f.client.join(&id, b);
+    f.client.join(&id, c);
+
+    // c misses: pot 300, of which 100 slashed. Keeper 5 (5% of the 100
+    // slashed), fee 29 (10% of the remaining 295, rounded down), a gets 266.
+    f.client.contribute(&id, a);
+    f.client.contribute(&id, b);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, &keeper);
+    assert_eq!(f.token.balance(&keeper), 5);
+    assert_eq!(f.token.balance(&fee_recipient), 29);
+    assert_eq!(f.token.balance(a), 1_000 - DEPOSIT - CONTRIB + 266);
+    // Only the untouched deposits stay in escrow: 150 + 150 + 50.
+    assert_eq!(f.token.balance(&f.client.address), 350);
 }

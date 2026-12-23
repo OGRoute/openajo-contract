@@ -17,6 +17,9 @@ here without a version bump.
 
 - CI: a testnet deploy preview per PR (#337), a daily `cargo audit` that opens an issue per new advisory (#338), and a WASM size delta comment (#339).
 - Tests running the circle against both a Stellar Asset Contract and a custom token, and `docs/reference/tokens.md` with the token requirements (#340). No contract change.
+- CI runs on stable and nightly Rust; only nightly may fail (#246).
+- `scripts/check-public-docs.sh` fails when a `pub fn` in a crate's `lib.rs`
+  has no doc comment (#245). The five undocumented `circle` views are now documented.
 
 ### Fixed
 
@@ -28,6 +31,10 @@ here without a version bump.
 
 ### Changed
 
+- `circle`: the protocol fee and keeper reward split is a pure, unit-tested
+  function, `settlement::apply_fees` (#247). Amounts are unchanged.
+- `circle`, `reputation`: the basis-point divisor is the public constant
+  `BPS_DENOMINATOR` instead of `10_000` literals (#248).
 - Both contracts define their events with `#[contractevent]` instead of the
   deprecated `Events::publish` (#12). Topics and data are unchanged; the events
   now also appear in the contract spec.

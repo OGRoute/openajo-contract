@@ -25,6 +25,13 @@ use types::{DataKey, Reputation, ReputationV1};
 /// Maximum number of members accepted by `get_reputations`.
 const MAX_BATCH: u32 = 50;
 
+/// Basis points in a whole (100 %): the divisor for every basis-point value
+/// here, the full history retention and the best possible score.
+pub const BPS_DENOMINATOR: u32 = 10_000;
+
+/// `BPS_DENOMINATOR` widened once for the `u64` weight arithmetic.
+const BPS: u64 = BPS_DENOMINATOR as u64;
+
 #[contract]
 pub struct ReputationContract;
 
@@ -148,7 +155,7 @@ impl ReputationContract {
     /// A missing setting preserves the original equal-weight calculation.
     pub fn set_decay(env: Env, retained_bps: u32) {
         Self::get_admin(env.clone()).require_auth();
-        if retained_bps > 10_000 {
+        if retained_bps > BPS_DENOMINATOR {
             panic_with_error!(&env, Error::InvalidDecay);
         }
         env.storage().instance().set(&DataKey::Decay, &retained_bps);
@@ -160,7 +167,7 @@ impl ReputationContract {
         env.storage()
             .instance()
             .get(&DataKey::Decay)
-            .unwrap_or(10_000)
+            .unwrap_or(BPS_DENOMINATOR)
     }
 
     fn weights(env: &Env, member: &Address, rep: &Reputation) -> (u64, u64) {
@@ -170,8 +177,8 @@ impl ReputationContract {
             pair
         } else {
             (
-                u64::from(rep.completed) * 10_000,
-                u64::from(rep.defaulted) * 10_000,
+                u64::from(rep.completed) * BPS,
+                u64::from(rep.defaulted) * BPS,
             )
         }
     }
@@ -179,13 +186,13 @@ impl ReputationContract {
     fn weight(env: &Env, member: &Address, rep: &Reputation, good: bool) {
         let factor = u64::from(Self::decay(env.clone()));
         let key = DataKey::Weighted(member.clone());
-        if factor == 10_000 && !env.storage().persistent().has(&key) {
+        if factor == BPS && !env.storage().persistent().has(&key) {
             return;
         }
         let (yes, no) = Self::weights(env, member, rep);
         let pair = (
-            yes * factor / 10_000 + u64::from(good) * 10_000,
-            no * factor / 10_000 + u64::from(!good) * 10_000,
+            yes * factor / BPS + u64::from(good) * BPS,
+            no * factor / BPS + u64::from(!good) * BPS,
         );
         env.storage().persistent().set(&key, &pair);
         Self::extend_record(env, &key);
@@ -300,13 +307,13 @@ impl ReputationContract {
     pub fn score(env: Env, member: Address) -> u32 {
         let (rep, balance, _) = Self::reputation_view(env.clone(), member.clone());
         let (yes, no) = Self::weights(&env, &member, &rep);
-        let base = (yes * 10_000).checked_div(yes + no).unwrap_or(0) as u32;
+        let base = (yes * BPS).checked_div(yes + no).unwrap_or(0) as u32;
         let boost = if balance > 0 {
             (balance / Self::config(&env).2).min(10) as u32 * 100
         } else {
             0
         };
-        (base + boost).min(10_000)
+        (base + boost).min(BPS_DENOMINATOR)
     }
 
     /// Anyone: circle join score in whole percentage points, rounded down.

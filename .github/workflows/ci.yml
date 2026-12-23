@@ -14,9 +14,25 @@ permissions:
 
 jobs:
   contracts:
-    name: Test, lint, wasm build
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.continue-on-error }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Branch protection requires a check with exactly this name.
+          - name: Test, lint, wasm build
+            toolchain: stable
+            continue-on-error: false
+          # Early warning for upstream Rust changes; the only job that may fail.
+          - name: Test, lint, wasm build (nightly)
+            toolchain: nightly
+            continue-on-error: true
     env:
+      # rust-toolchain.toml pins `stable` and would otherwise win over the
+      # toolchain installed below.
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
       # soroban-sdk 28 refuses to build a contract through plain `cargo build`;
       # it requires stellar-cli 25.2.0 or newer.
       STELLAR_CLI_VERSION: 28.1.0
@@ -32,7 +48,10 @@ jobs:
       # 15 % headroom so a real regression still fails the step.
       # Raised again for the #38-#41 features (invite allow-list,
       # max_defaults gate, contribute_for, prepay): circle 57174.
-      CIRCLE_WASM_BUDGET: "65536"
+      # Raised again for #245: doc comments on the five circle views are
+      # embedded in the contract spec. main measured 65428 and this change
+      # 66092 with stellar-cli 28.1.0 (2026-12-22), over the old 65536.
+      CIRCLE_WASM_BUDGET: "76800"
       # Weighted outcomes and token staking (#351, #352) measured 16162
       # bytes with stellar contract build. Keep about 15% headroom.
       REPUTATION_WASM_BUDGET: "18688"
@@ -42,7 +61,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: ${{ matrix.toolchain }}
           targets: wasm32v1-none
           components: rustfmt, clippy
 
@@ -53,7 +72,12 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ matrix.toolchain }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Public functions are documented
+        run: |
+          scripts/test-check-public-docs.sh
+          scripts/check-public-docs.sh
 
       - name: Format check
         run: cargo fmt --all -- --check
