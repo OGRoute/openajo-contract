@@ -31,11 +31,27 @@ pub enum Error {
     /// Raised by `accept_admin` when there is no pending admin or when the
     /// caller is not the proposed admin (#33).
     NotPendingAdmin = 12,
+    /// An attestation's payload or signature does not verify (#354).
+    InvalidAttestation = 13,
+    /// The attestation is past its expiry ledger (#354).
+    AttestationExpired = 14,
+    /// No attestor public key has been configured (#354).
+    AttestorKeyNotSet = 15,
+    /// The attestation time-to-live is zero or out of range (#354).
+    InvalidAttestationTtl = 16,
+    /// The tier thresholds are not strictly increasing (#353).
+    InvalidTierThresholds = 17,
+    /// A member was listed as its own co-member (#355).
+    SameCoMember = 18,
+    /// The social-graph counter would overflow (#355).
+    SocialGraphOverflow = 19,
+    /// The social-graph record is missing an expected entry (#355).
+    SocialGraphIncomplete = 20,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here.
-    pub const ALL: [Error; 12] = [
+    pub const ALL: [Error; 20] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotAdmin,
@@ -48,6 +64,14 @@ impl Error {
         Error::StakeConfigured,
         Error::StakeLocked,
         Error::NotPendingAdmin,
+        Error::InvalidAttestation,
+        Error::AttestationExpired,
+        Error::AttestorKeyNotSet,
+        Error::InvalidAttestationTtl,
+        Error::InvalidTierThresholds,
+        Error::SameCoMember,
+        Error::SocialGraphOverflow,
+        Error::SocialGraphIncomplete,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -80,6 +104,14 @@ impl Error {
             Error::NotPendingAdmin => {
                 "there is no pending admin, or the caller is not the proposed admin"
             }
+            Error::InvalidAttestation => "the attestation payload or signature is invalid",
+            Error::AttestationExpired => "the attestation has expired",
+            Error::AttestorKeyNotSet => "the attestor key has not been set",
+            Error::InvalidAttestationTtl => "the attestation lifetime is out of range",
+            Error::InvalidTierThresholds => "the tier thresholds are not strictly increasing",
+            Error::SameCoMember => "a member cannot be its own co-member",
+            Error::SocialGraphOverflow => "the social-graph counter would overflow",
+            Error::SocialGraphIncomplete => "the social-graph record is incomplete",
         }
     }
 }

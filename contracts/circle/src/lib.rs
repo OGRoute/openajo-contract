@@ -89,8 +89,9 @@ use soroban_sdk::{
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
 use types::{
-    Circle, CircleParams, CircleStatus, CircleTemplate, EarlyBonus, GlobalConfig, MemberState,
-    PayoutSchedule, PenaltyEscalation, ReputationRecord,
+    AnchorDeposit, AnchorDepositStatus, Circle, CircleParams, CircleStatus, CircleTemplate,
+    EarlyBonus, GlobalConfig, MemberState, PayoutSchedule, PenaltyEscalation,
+    RecurringCircleParams, ReputationRecord,
 };
 
 /// Maximum number of circles returned by `get_circles` per call.
@@ -168,6 +169,13 @@ pub const MAX_CIRCLE_DESCRIPTION_BYTES: u32 = 256;
 pub trait ReputationIface {
     fn report_completion(env: Env, reporter: Address, member: Address, context: u64);
     fn report_default(env: Env, reporter: Address, member: Address, context: u64);
+    fn record_co_memberships(
+        env: Env,
+        reporter: Address,
+        member: Address,
+        co_members: Vec<Address>,
+        context: u64,
+    );
     /// Report a completion for several members in one cross-contract call
     /// (#225). Settlement uses this instead of one call per member.
     fn batch_report_completion(env: Env, reporter: Address, members: Vec<Address>, context: u64);
@@ -328,12 +336,24 @@ impl CircleContract {
     pub fn fund_bonus_pool(env: Env, token: Address, funder: Address, amount: i128) {
         funder.require_auth();
         if amount <= 0 {
-            panic_with_error!(&env, Error::BadParams);
+            fail(
+                &env,
+                Error::BadParams,
+                "fund_bonus_pool",
+                None,
+                Some(&funder),
+            );
         }
         let balance = storage::read_bonus_pool(&env, &token);
-        let new_balance = balance
-            .checked_add(amount)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::BadParams));
+        let new_balance = balance.checked_add(amount).unwrap_or_else(|| {
+            fail(
+                &env,
+                Error::BadParams,
+                "fund_bonus_pool",
+                None,
+                Some(&funder),
+            )
+        });
         token::Client::new(&env, &token).transfer(&funder, env.current_contract_address(), &amount);
         storage::write_bonus_pool(&env, &token, new_balance);
     }
@@ -344,7 +364,7 @@ impl CircleContract {
         config.admin.require_auth();
         let balance = storage::read_bonus_pool(&env, &token);
         if amount <= 0 || amount > balance {
-            panic_with_error!(&env, Error::BadParams);
+            fail(&env, Error::BadParams, "withdraw_bonus_pool", None, None);
         }
         storage::write_bonus_pool(&env, &token, balance - amount);
         token::Client::new(&env, &token).transfer(
@@ -365,10 +385,16 @@ impl CircleContract {
     ) {
         creator.require_auth();
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_is_creator(&circle, &creator, &env);
-        validation::validate_circle_open(&circle, &env);
+        validation::validate_is_creator(&circle, circle_id, &creator, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
         if !(1..=100).contains(&deadline_percent) || bonus_bps == 0 || bonus_bps > BPS_DENOMINATOR {
-            panic_with_error!(&env, Error::BadParams);
+            fail(
+                &env,
+                Error::BadParams,
+                "set_early_bonus",
+                Some(circle_id),
+                Some(&creator),
+            );
         }
         storage::write_early_bonus(
             &env,
@@ -403,7 +429,7 @@ impl CircleContract {
             .unwrap_or(0);
         let next_id = id
             .checked_add(1)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::BadParams));
+            .unwrap_or_else(|| fail(&env, Error::BadParams, "create_template", None, None));
         storage::write_template(&env, id, &CircleTemplate { name, params });
         env.storage()
             .instance()
@@ -417,7 +443,13 @@ impl CircleContract {
         let config = storage::read_config(&env);
         config.admin.require_auth();
         if !storage::has_template(&env, template_id) {
-            panic_with_error!(&env, Error::NotFound);
+            fail(
+                &env,
+                Error::NotFound,
+                "update_template",
+                Some(template_id),
+                None,
+            );
         }
         validate_circle_template(&env, &name, &params);
         storage::write_template(&env, template_id, &CircleTemplate { name, params });
@@ -428,7 +460,13 @@ impl CircleContract {
         let config = storage::read_config(&env);
         config.admin.require_auth();
         if !storage::has_template(&env, template_id) {
-            panic_with_error!(&env, Error::NotFound);
+            fail(
+                &env,
+                Error::NotFound,
+                "delete_template",
+                Some(template_id),
+                None,
+            );
         }
         storage::remove_template(&env, template_id);
     }
@@ -508,6 +546,7 @@ impl CircleContract {
             None,
             MAX_SLASH_BPS,
             0,
+            false,
         )
     }
 
@@ -551,6 +590,7 @@ impl CircleContract {
             None,
             MAX_SLASH_BPS,
             0,
+            false,
         )
     }
 
@@ -591,7 +631,13 @@ impl CircleContract {
             || schedule.cap_bps < schedule.base_bps
             || schedule.cap_bps > BPS_DENOMINATOR
         {
-            panic_with_error!(&env, Error::BadParams);
+            fail(
+                &env,
+                Error::BadParams,
+                "create_circle_with_escalation",
+                None,
+                Some(&creator),
+            );
         }
         let id = create_circle_from_params(env.clone(), creator, params);
         storage::write_penalty_escalation(&env, id, &schedule);
@@ -604,6 +650,41 @@ impl CircleContract {
         storage::read_penalty_escalation(&env, circle_id)
     }
 
+    /// Creator only: create a circle from parameters and configure whether it
+    /// automatically renews when completed.
+    pub fn create_circle_with_recurrence(
+        env: Env,
+        creator: Address,
+        params: RecurringCircleParams,
+    ) -> u32 {
+        let circle = params.circle;
+        create_circle_inner(
+            env,
+            creator,
+            circle.token,
+            circle.contribution,
+            circle.deposit,
+            circle.size,
+            circle.period_secs,
+            params.grace_secs,
+            params.meta,
+            params.start_at,
+            params.auto_settle,
+            params.randomize_order,
+            params.keeper_reward_bps,
+            circle.max_misses,
+            circle.min_score,
+            circle.max_defaults,
+            circle.name,
+            circle.description,
+            circle.invite_only,
+            circle.join_deadline,
+            circle.slash_bps,
+            circle.post_payout_lock_secs,
+            params.auto_renew,
+        )
+    }
+
     /// Member only: join an Open circle, escrowing the deposit. Activates the
     /// circle when it reaches `size`.
     pub fn join(env: Env, circle_id: u32, member: Address) {
@@ -613,6 +694,40 @@ impl CircleContract {
     /// Member only: join an Open circle, supplying an invite code when required.
     pub fn join_circle(env: Env, circle_id: u32, member: Address, invite_code: Option<BytesN<32>>) {
         join_circle_inner(env, circle_id, member, invite_code);
+    }
+
+    /// Member only: opt out of the next automatic renewal while the circle is
+    /// active. The choice cannot be changed after it is made.
+    pub fn opt_out_of_renewal(env: Env, circle_id: u32, member: Address) {
+        member.require_auth();
+        let circle = storage::read_circle(&env, circle_id);
+        if circle.status != CircleStatus::Active || !storage::auto_renew(&env, circle_id) {
+            fail(
+                &env,
+                Error::BadStatus,
+                "opt_out_of_renewal",
+                Some(circle_id),
+                Some(&member),
+            );
+        }
+        storage::read_member(&env, circle_id, &member);
+        if storage::renewal_opted_out(&env, circle_id, &member) {
+            return;
+        }
+        storage::write_renewal_opt_out(&env, circle_id, &member);
+        events::renewal_opt_out(&env, circle_id, &member);
+    }
+
+    /// Anyone: whether a circle is configured to create a successor on completion.
+    pub fn is_auto_renewing(env: Env, circle_id: u32) -> bool {
+        storage::read_circle(&env, circle_id);
+        storage::auto_renew(&env, circle_id)
+    }
+
+    /// Anyone: the completed circle that created this one, if it was renewed.
+    pub fn renewal_parent(env: Env, circle_id: u32) -> Option<u32> {
+        storage::read_circle(&env, circle_id);
+        storage::renewal_parent(&env, circle_id)
     }
 
     /// Creator only, while Open: update the circle's name and description.
@@ -2064,12 +2179,21 @@ fn create_circle_from_params(env: Env, creator: Address, params: CircleParams) -
         params.description,
         params.invite_only,
         params.join_deadline,
+        params.slash_bps,
+        params.post_payout_lock_secs,
+        false,
     )
 }
 
 fn validate_circle_template(env: &Env, name: &Bytes, params: &CircleParams) {
-    if name.len() == 0 {
-        panic_with_error!(env, Error::BadParams);
+    if name.is_empty() {
+        fail(
+            env,
+            Error::BadParams,
+            "validate_circle_template",
+            None,
+            None,
+        );
     }
     validation::validate_circle_metadata(name, &None, env);
     validation::validate_circle_metadata(&params.name, &params.description, env);
@@ -2106,6 +2230,7 @@ fn create_circle_inner(
     join_deadline: Option<u64>,
     slash_bps: u32,
     post_payout_lock_secs: u64,
+    auto_renew: bool,
 ) -> u32 {
     creator.require_auth();
     require_not_paused(&env);
@@ -2257,6 +2382,9 @@ fn create_circle_inner(
         post_payout_lock_secs,
     };
     storage::write_circle(&env, id, &circle);
+    if auto_renew {
+        storage::set_auto_renew(&env, id);
+    }
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
     storage::write_member(&env, id, &creator, &MemberState::new(deposit));
     env.storage().instance().set(&DataKey::Count, &(id + 1));
@@ -2270,6 +2398,93 @@ fn create_circle_inner(
 fn amount_for_bps(amount: i128, bps: u32) -> i128 {
     let denominator = BPS_DENOMINATOR as i128;
     (amount / denominator) * bps as i128 + (amount % denominator) * bps as i128 / denominator
+}
+
+pub(crate) fn create_renewed_circle(
+    env: &Env,
+    previous_id: u32,
+    previous: &Circle,
+    members: &Vec<Address>,
+) -> u32 {
+    let id: u32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
+    let next_count = id.checked_add(1).unwrap_or_else(|| {
+        fail(
+            env,
+            Error::CircleCountOverflow,
+            "create_renewed_circle",
+            Some(previous_id),
+            None,
+        )
+    });
+    let now = env.ledger().timestamp();
+    let creator = members.get_unchecked(0);
+    let mut circle = previous.clone();
+    circle.creator = creator.clone();
+    circle.size = members.len();
+    circle.status = CircleStatus::Active;
+    circle.started_at = now;
+    circle.start_at = now;
+    circle.current_cycle = 0;
+    circle.slashed_total = 0;
+    circle.ended_at = 0;
+    circle.carried_pot = 0;
+    circle.join_deadline = None;
+
+    let custom_order = storage::read_payout_order(env, previous_id);
+    let mut next_custom_order = None;
+    if let Some(order) = custom_order {
+        let mut filtered_order = Vec::new(env);
+        for member in order.iter() {
+            if members.first_index_of(&member).is_some() {
+                filtered_order.push_back(member);
+            }
+        }
+        next_custom_order = Some(filtered_order);
+    }
+
+    let mut next_members = members.clone();
+    if circle.randomize_order && next_custom_order.is_none() {
+        let mut i = next_members.len();
+        while i > 1 {
+            i -= 1;
+            let j = env.prng().gen_range::<u64>(0..=i as u64) as u32;
+            let a = next_members.get_unchecked(i);
+            let b = next_members.get_unchecked(j);
+            next_members.set(i, b);
+            next_members.set(j, a);
+        }
+    }
+
+    storage::write_circle(env, id, &circle);
+    storage::set_auto_renew(env, id);
+    storage::set_renewal_parent(env, id, previous_id);
+    storage::write_members(env, id, &next_members);
+    for member in next_members.iter() {
+        storage::write_member(env, id, &member, &MemberState::new(circle.deposit));
+    }
+    if let Some(order) = next_custom_order {
+        storage::write_payout_order(env, id, &order);
+    }
+    env.storage().instance().set(&DataKey::Count, &next_count);
+    extend_instance(env);
+
+    let current = env.current_contract_address();
+    events::create(env, id, &creator);
+    for member in next_members.iter() {
+        if member != creator {
+            events::join(env, id, &member);
+        }
+    }
+    events::start(env, id);
+
+    let config = storage::read_config(env);
+    let reputation = ReputationClient::new(env, &config.reputation);
+    let mut prior = Vec::new(env);
+    for member in members.iter() {
+        reputation.record_co_memberships(&current, &member, &prior, &(id as u64));
+        prior.push_back(member);
+    }
+    id
 }
 
 /// Shared implementation of `contribute` and `contribute_for` (#40):
@@ -2318,7 +2533,13 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
             if amount > 0 {
                 let pool = storage::read_bonus_pool(&env, &circle.token);
                 if pool < amount {
-                    panic_with_error!(&env, Error::BonusPoolInsufficient);
+                    fail(
+                        &env,
+                        Error::BonusPoolInsufficient,
+                        "contribute_inner",
+                        Some(circle_id),
+                        Some(&member),
+                    );
                 }
                 token::Client::new(&env, &circle.token).transfer(
                     &env.current_contract_address(),
@@ -2462,6 +2683,14 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
             &circle.deposit,
         );
     }
+    let config = storage::read_config(&env);
+    let reputation = ReputationClient::new(&env, &config.reputation);
+    reputation.record_co_memberships(
+        &env.current_contract_address(),
+        &member,
+        &members,
+        &(circle_id as u64),
+    );
     members.push_back(member.clone());
     storage::write_members(&env, circle_id, &members);
     storage::write_member(&env, circle_id, &member, &MemberState::new(circle.deposit));
@@ -2563,6 +2792,15 @@ mod test_token_auth;
 
 #[cfg(test)]
 mod test_issue_357;
+
+#[cfg(test)]
+mod test_social_graph;
+
+#[cfg(test)]
+mod test_recurrence;
+
+#[cfg(test)]
+mod test_issue_342;
 
 #[cfg(test)]
 mod test_issue_358;

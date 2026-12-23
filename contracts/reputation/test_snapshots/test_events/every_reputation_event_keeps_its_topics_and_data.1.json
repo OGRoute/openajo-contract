@@ -11,6 +11,8 @@
     [],
     [],
     [],
+    [],
+    [],
     []
   ],
   "ledger": {
@@ -75,84 +77,16 @@
                 "symbol": "rep"
               },
               {
-                "symbol": "correct"
+                "symbol": "tiers"
               }
             ],
             "data": {
               "vec": [
                 {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
+                  "u32": 7000
                 },
                 {
-                  "map": [
-                    {
-                      "key": {
-                        "symbol": "completed"
-                      },
-                      "val": {
-                        "u32": 1
-                      }
-                    },
-                    {
-                      "key": {
-                        "symbol": "defaulted"
-                      },
-                      "val": {
-                        "u32": 2
-                      }
-                    },
-                    {
-                      "key": {
-                        "symbol": "last_completed_at"
-                      },
-                      "val": {
-                        "u64": "10"
-                      }
-                    },
-                    {
-                      "key": {
-                        "symbol": "last_defaulted_at"
-                      },
-                      "val": "void"
-                    }
-                  ]
-                },
-                {
-                  "map": [
-                    {
-                      "key": {
-                        "symbol": "completed"
-                      },
-                      "val": {
-                        "u32": 1
-                      }
-                    },
-                    {
-                      "key": {
-                        "symbol": "defaulted"
-                      },
-                      "val": {
-                        "u32": 1
-                      }
-                    },
-                    {
-                      "key": {
-                        "symbol": "last_completed_at"
-                      },
-                      "val": {
-                        "u64": "10"
-                      }
-                    },
-                    {
-                      "key": {
-                        "symbol": "last_defaulted_at"
-                      },
-                      "val": "void"
-                    }
-                  ]
-                },
-                {
-                  "bytes": "010203"
+                  "u32": 9000
                 }
               ]
             }

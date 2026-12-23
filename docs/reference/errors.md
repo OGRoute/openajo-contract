@@ -64,7 +64,19 @@ a published code breaks every consumer (see below).
 | 25 | `TooManyDefaults` | `join` by an address whose recorded defaults exceed the circle's `max_defaults` gate (#39) |
 | 26 | `Paused` | Creating, joining, contributing or prepaying while the admin has the contract paused (#34) |
 | 27 | `JoinClosed` | `join` after the circle's `join_deadline` (#35) |
-| 28 | `BonusPoolInsufficient` | An eligible early contribution cannot be rewarded because the token's bonus pool is underfunded (#359) |
+| 28 | `Overflow` | An amount or time computed from caller-supplied values would not fit its type: `prepay_contribution` with `contribution * cycles` too large, or a circle whose `size * period_secs` overflows a timestamp (#344) |
+| 29 | `WrongToken` | `receive_transfer` was given a token other than the circle's token (#342) |
+| 30 | `WrongAmount` | `receive_transfer` was given an amount other than the circle's contribution (#342) |
+| 31 | `NotAnchor` | An anchor-deposit call from an address that is not an allowed anchor, or from a different anchor than the one that opened the deposit (#341) |
+| 32 | `AnchorDepositExists` | `open_anchor_deposit` with a reference that is already in use (#341) |
+| 33 | `AnchorDepositNotFound` | No anchor deposit has this reference (#341) |
+| 34 | `AnchorDepositClosed` | The anchor deposit is no longer pending: it was already confirmed or expired (#341) |
+| 35 | `AnchorDepositExpired` | `confirm_anchor_deposit` after the deposit's timeout (#341) |
+| 36 | `AnchorDepositNotExpired` | `expire_anchor_deposit` before the deposit's timeout has passed (#341) |
+| 37 | `NotAdmin` | The `admin` argument to `upgrade` or `propose_admin` is not the stored admin (#30, #32) |
+| 38 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller (#32) |
+| 39 | `CircleCountOverflow` | The global circle counter would overflow `u32` on the next `create_circle` (#353) |
+| 40 | `BonusPoolInsufficient` | An eligible early contribution cannot be rewarded because the token's bonus pool is underfunded (#359) |
 
 ## `reputation`
 
@@ -82,6 +94,14 @@ a published code breaks every consumer (see below).
 | 10 | `StakeConfigured` | `configure_staking` after staking is already configured |
 | 11 | `StakeLocked` | `unstake` while the member's stake is still locked |
 | 12 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller (#32) |
+| 13 | `InvalidAttestation` | An attestation's payload or signature does not verify (#354) |
+| 14 | `AttestationExpired` | The attestation is past its expiry ledger (#354) |
+| 15 | `AttestorKeyNotSet` | No attestor public key has been configured (#354) |
+| 16 | `InvalidAttestationTtl` | The attestation lifetime is zero or out of range (#354) |
+| 17 | `InvalidTierThresholds` | The tier thresholds are not strictly increasing (#353) |
+| 18 | `SameCoMember` | A member was listed as its own co-member (#355) |
+| 19 | `SocialGraphOverflow` | The social-graph counter would overflow (#355) |
+| 20 | `SocialGraphIncomplete` | The social-graph record is missing an expected entry (#355) |
 
 ## A note for contributors
 

@@ -244,6 +244,20 @@ pub struct AnchorDeposit {
     pub status: AnchorDepositStatus,
 }
 
+/// Extended settings for creating an auto-renewable circle.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecurringCircleParams {
+    pub circle: CircleParams,
+    pub grace_secs: u64,
+    pub meta: Option<BytesN<32>>,
+    pub start_at: u64,
+    pub auto_settle: bool,
+    pub randomize_order: bool,
+    pub keeper_reward_bps: u32,
+    pub auto_renew: bool,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberState {

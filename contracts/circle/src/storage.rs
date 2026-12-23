@@ -1,9 +1,9 @@
 //! Storage keys and helpers for the circle contract.
 
 use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
-use ttl_helpers::{extend_persistent, TTL_EXTEND, TTL_THRESHOLD};
+use ttl_helpers::{extend_persistent, extend_persistent_long, TTL_EXTEND, TTL_THRESHOLD};
 
-use crate::errors::Error;
+use crate::errors::{fail, Error};
 use crate::types::{
     Circle, CircleTemplate, EarlyBonus, GlobalConfig, MemberState, PenaltyEscalation,
 };
@@ -61,6 +61,24 @@ pub enum DataKey {
     TemplateCount,
     /// Circle template by id — persistent storage.
     Template(u32),
+    /// bool: member opted out of auto-renewal for this circle.
+    RenewalOptOut(u32, Address),
+    /// bool: automatically create a successor when this circle completes.
+    AutoRenew(u32),
+    /// The completed circle that automatically created this circle.
+    RenewalParent(u32),
+    /// u32: circles currently `Active` (#345) — instance storage.
+    ActiveCircles,
+    /// u64: settlements processed since deployment (#345) — instance storage.
+    Settlements,
+    /// u32: emit a metrics event every this many settlements; 0 = off
+    /// (#345) — instance storage.
+    MetricsInterval,
+    /// bool marker: this address is an anchor the admin trusts to open and
+    /// confirm deposits (#341) — persistent storage.
+    Anchor(Address),
+    /// AnchorDeposit by the anchor's own reference (#341) — persistent storage.
+    AnchorDeposit(BytesN<32>),
 }
 
 /// Read the global config from instance storage.
@@ -73,10 +91,16 @@ pub fn read_config(env: &Env) -> GlobalConfig {
 
 /// Read a circle from persistent storage.
 pub fn read_circle(env: &Env, id: u32) -> Circle {
-    env.storage()
+    let circle = env
+        .storage()
         .persistent()
         .get(&DataKey::Circle(id))
-        .unwrap_or_else(|| fail(env, Error::NotFound, "read_circle", Some(id), None))
+        .unwrap_or_else(|| fail(env, Error::NotFound, "read_circle", Some(id), None));
+    let auto_renew_key = DataKey::AutoRenew(id);
+    if env.storage().persistent().has(&auto_renew_key) {
+        extend_persistent(env, &auto_renew_key);
+    }
+    circle
 }
 
 /// Write a circle to persistent storage and extend its TTL.
@@ -103,10 +127,16 @@ pub fn write_members(env: &Env, id: u32, members: &Vec<Address>) {
 
 /// Read a member's state.
 pub fn read_member(env: &Env, id: u32, member: &Address) -> MemberState {
-    env.storage()
+    let state = env
+        .storage()
         .persistent()
         .get(&DataKey::Member(id, member.clone()))
-        .unwrap_or_else(|| fail(env, Error::NotMember, "read_member", Some(id), Some(member)))
+        .unwrap_or_else(|| fail(env, Error::NotMember, "read_member", Some(id), Some(member)));
+    let renewal_key = DataKey::RenewalOptOut(id, member.clone());
+    if env.storage().persistent().has(&renewal_key) {
+        extend_persistent_long(env, &renewal_key);
+    }
+    state
 }
 
 /// Write a member's state and extend its TTL.
@@ -114,6 +144,10 @@ pub fn write_member(env: &Env, id: u32, member: &Address, state: &MemberState) {
     let key = DataKey::Member(id, member.clone());
     env.storage().persistent().set(&key, state);
     extend_persistent(env, &key);
+    let renewal_key = DataKey::RenewalOptOut(id, member.clone());
+    if env.storage().persistent().has(&renewal_key) {
+        extend_persistent_long(env, &renewal_key);
+    }
 }
 
 /// Assumed ledger close time, used to turn seconds into ledgers.
@@ -244,6 +278,51 @@ pub fn remove_invite(env: &Env, id: u32, member: &Address) {
         .remove(&DataKey::Invited(id, member.clone()));
 }
 
+/// Whether a member opted out of the circle's next automatic renewal.
+pub fn renewal_opted_out(env: &Env, id: u32, member: &Address) -> bool {
+    let key = DataKey::RenewalOptOut(id, member.clone());
+    let opted_out = env.storage().persistent().get(&key).unwrap_or(false);
+    if opted_out {
+        extend_persistent_long(env, &key);
+    }
+    opted_out
+}
+
+/// Persist a member's opt-out until the circle completes.
+pub fn write_renewal_opt_out(env: &Env, id: u32, member: &Address) {
+    let key = DataKey::RenewalOptOut(id, member.clone());
+    env.storage().persistent().set(&key, &true);
+    extend_persistent_long(env, &key);
+}
+
+pub fn auto_renew(env: &Env, id: u32) -> bool {
+    env.storage()
+        .persistent()
+        .get(&DataKey::AutoRenew(id))
+        .unwrap_or(false)
+}
+
+pub fn set_auto_renew(env: &Env, id: u32) {
+    let key = DataKey::AutoRenew(id);
+    env.storage().persistent().set(&key, &true);
+    extend_persistent(env, &key);
+}
+
+pub fn renewal_parent(env: &Env, id: u32) -> Option<u32> {
+    let key = DataKey::RenewalParent(id);
+    let parent = env.storage().persistent().get(&key);
+    if parent.is_some() {
+        extend_persistent(env, &key);
+    }
+    parent
+}
+
+pub fn set_renewal_parent(env: &Env, id: u32, parent_id: u32) {
+    let key = DataKey::RenewalParent(id);
+    env.storage().persistent().set(&key, &parent_id);
+    extend_persistent(env, &key);
+}
+
 /// Read the custom payout order for a circle, if one has been set.
 pub fn read_payout_order(env: &Env, id: u32) -> Option<Vec<Address>> {
     env.storage().persistent().get(&DataKey::PayoutOrder(id))
@@ -325,7 +404,7 @@ pub fn read_template(env: &Env, id: u32) -> CircleTemplate {
     env.storage()
         .persistent()
         .get(&DataKey::Template(id))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotFound))
+        .unwrap_or_else(|| fail(env, Error::NotFound, "read_template", None, None))
 }
 
 /// Whether a template entry exists.

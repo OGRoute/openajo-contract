@@ -112,6 +112,37 @@ once per occurrence. An empty `members` records nothing. Auth: `reporter`.
 | `member` | `Address` | Whose record to update |
 | `context` | `u64` | The reporting circle's id, or `0` if there is none; only emitted in the event |
 
+### Signed attestations
+
+The admin configures an Ed25519 public key with `set_attestor_key` and an
+expiry window in seconds with `set_attestation_ttl` (one day by default).
+`attestation_payload(member, issued_at)` returns the domain-separated payload
+for an off-chain trusted signer to sign. `issue_attestation(payload, signature)`
+checks the signature and current score; `verify_attestation(attestation)`
+lets third-party contracts check the signature and expiry. The corresponding
+private key must remain off-chain because a Soroban contract cannot generate
+Ed25519 signatures itself. Signatures cover the payload's XDR serialization.
+
+### Reputation tiers
+
+The default tiers are Bronze below 7,000 score basis points, Silver from 7,000,
+and Gold from 9,000. The admin can set Silver and Gold thresholds with
+`set_tier_thresholds(silver, gold)`; thresholds must be strictly increasing and
+Gold cannot exceed 10,000. `get_tier(member)` returns the current tier.
+Score-changing operations emit a `tier` event when a member's tier changes.
+After changing thresholds, anyone can call `refresh_tier(member)` to persist
+and emit any newly caused change.
+
+### Social graph
+
+When an allowed reporter records a circle's membership, `record_co_memberships`
+adds bidirectional co-member links and increments each pair's shared-circle
+count once per reporter and context. `get_co_members(member)` returns addresses
+in first-seen order; `shared_circles(member, co_member)` returns the pair count.
+The circle contract records each newly joined member against those already in
+the open circle. Graph records use the same long TTL window and refresh on
+reads and updates; archived records still require ledger restoration.
+
 ### Views
 
 Anyone can call these.
@@ -120,6 +151,8 @@ Anyone can call these.
 | --- | --- | --- |
 | `get_reputation(member) -> Reputation` | `member: Address`: whose record to read | The member's record; all zeroes if there is none |
 | `get_reputations(members) -> Vec<Reputation>` | `members: Vec<Address>`: up to 50 addresses | One record per address, in the same order |
+| `get_co_members(member) -> Vec<Address>` | `member: Address` | Co-members in first-seen order |
+| `shared_circles(member, co_member) -> u32` | Two member addresses | Number of shared circles |
 | `get_history(member, offset, limit) -> Vec<ReputationRecord>` | `member: Address`: whose history to read<br>`offset: u32`: 0-based start<br>`limit: u32`: page size, clamped to 100 | One page of recorded outcomes, oldest first; empty for an unknown member or an offset past the end |
 | `get_history_len(member) -> u32` | `member: Address`: whose history to measure | How many outcomes have been recorded; `0` if there are none |
 | `score(member) -> u32` | `member: Address`: whose score to read | Share of circles completed, in basis points (`0` to `10_000`); `0` if there is no history |
@@ -148,6 +181,8 @@ Keys are the variants of `DataKey` in [`src/types.rs`](src/types.rs).
 | `Reporter(address)` | persistent | `bool` | Whether the contract may report |
 | `RepV2(address)` | persistent | `Reputation` | A member's record |
 | `Rep(address)` | persistent | `ReputationV1` | Old record without timestamps; copied to `RepV2` on first read and no longer written |
+| `CoMemberAt(member, index)` | persistent | `Address` | Member's ordered co-member list |
+| `SharedCircles(member, co_member)` | persistent | `u32` | Pair's shared-circle count |
 | `HistLen(address)` | persistent | `u32` | How many history records the member has; absent means none |
 | `HistRec(address, index)` | persistent | `ReputationRecord` | One recorded outcome, by 0-based insertion index |
 
@@ -167,6 +202,8 @@ changing one is a breaking change.
 | `complete` | `(member, context)` | A completed circle is recorded |
 | `default` | `(member, context)` | A default is recorded |
 | `correct` | `(member, before, after, reason_hash)` | The admin corrects a record |
+| `tiers` | `(silver, gold)` | The admin changes tier thresholds |
+| `tier` | `(member, previous, current, score)` | A member's tier changes |
 | `upgrade` | `new_wasm_hash` | The admin replaces the contract Wasm |
 | `propose_admin` | `new_admin` | The admin proposes a new admin |
 | `accept_admin` | `new_admin` | The proposed admin accepts the transfer |

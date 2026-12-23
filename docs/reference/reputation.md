@@ -81,6 +81,42 @@ above.
 Called by `circle` the moment a member's deposit cannot cover a missed
 contribution.
 
+## Signed reputation attestations (#353)
+
+The admin configures an Ed25519 public key with `set_attestor_key(key)` and an
+expiry window in seconds with `set_attestation_ttl(ttl_secs)`. The default
+window is one day. `attestation_payload(member, issued_at)` returns a
+domain-separated payload containing the reputation contract address, member,
+current score, issue time and expiry. A trusted off-chain signer signs the
+payload's XDR serialization; the contract does not and cannot generate the
+signature itself.
+
+`issue_attestation(payload, signature)` validates the signature, current score,
+domain and configured expiry. It returns a `ReputationAttestation` for use by a
+third-party contract. `verify_attestation(attestation) -> bool` checks the
+domain, expiry and signature. Invalid payload fields return `false`; an invalid
+cryptographic signature aborts the call.
+
+## Reputation tiers (#354)
+
+Scores map to Bronze, Silver and Gold. Default Silver and Gold thresholds are
+7,000 and 9,000 basis points. The admin may set thresholds with
+`set_tier_thresholds(silver, gold)`; the values must be strictly increasing and
+Gold cannot exceed 10,000. `get_tier(member)` returns the current tier.
+Score-changing operations emit `tier` when a member crosses a threshold.
+After threshold changes, anyone can call `refresh_tier(member)` to persist and
+emit changes based on the new thresholds.
+
+## Social graph (#355)
+
+An authorized reporter calls
+`record_co_memberships(reporter, member, co_members, context)` to record a
+member's circle peers. The graph is bidirectional and repeated reports for the
+same reporter, context and pair do not double-count. `get_co_members(member)`
+returns peer addresses in first-seen order, and
+`shared_circles(member, co_member)` returns the number of shared circles.
+`circle` records links as each member joins.
+
 ## View
 
 ### `get_reputation(member) -> Reputation`

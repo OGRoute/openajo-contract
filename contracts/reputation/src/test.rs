@@ -4,7 +4,7 @@ extern crate std;
 
 use crate::{
     errors::Error,
-    types::{Outcome, Reputation, ReputationRecord},
+    types::{Outcome, Reputation, ReputationRecord, ReputationTier},
     ReputationContract, ReputationContractClient,
 };
 use soroban_sdk::{
@@ -363,7 +363,12 @@ fn outcome_events_carry_the_circle_context() {
     client.set_reporter(&admin, &reporter, &true);
 
     client.report_completion(&reporter, &member, &42);
-    let topics: Vec<Val> = vec![
+    let tier_topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        symbol_short!("tier").into_val(&env),
+    ];
+    let completion_topics: Vec<Val> = vec![
         &env,
         symbol_short!("rep").into_val(&env),
         symbol_short!("complete").into_val(&env),
@@ -372,14 +377,30 @@ fn outcome_events_carry_the_circle_context() {
         &env,
         (
             client.address.clone(),
-            topics,
+            tier_topics,
+            (
+                member.clone(),
+                ReputationTier::Bronze,
+                ReputationTier::Gold,
+                10_000u32,
+            )
+                .into_val(&env),
+        ),
+        (
+            client.address.clone(),
+            completion_topics,
             (member.clone(), 42u64).into_val(&env),
         ),
     ];
     assert_eq!(env.events().all(), expected);
 
     client.report_default(&reporter, &member, &99);
-    let topics: Vec<Val> = vec![
+    let tier_topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        symbol_short!("tier").into_val(&env),
+    ];
+    let default_topics: Vec<Val> = vec![
         &env,
         symbol_short!("rep").into_val(&env),
         symbol_short!("default").into_val(&env),
@@ -388,7 +409,18 @@ fn outcome_events_carry_the_circle_context() {
         &env,
         (
             client.address.clone(),
-            topics,
+            tier_topics,
+            (
+                member.clone(),
+                ReputationTier::Gold,
+                ReputationTier::Bronze,
+                5_000u32,
+            )
+                .into_val(&env),
+        ),
+        (
+            client.address.clone(),
+            default_topics,
             (member.clone(), 99u64).into_val(&env),
         ),
     ];
@@ -998,20 +1030,31 @@ fn batch_emits_one_event_per_member() {
 
     client.batch_report_completion(&reporter, &vec![&env, a.clone(), b.clone()], &CTX);
 
-    // The buffer holds only this invocation's events (one per member).
-    let expected = vec![
-        &env,
+    // The buffer holds only this invocation's events. Each member's single
+    // completion takes their score to 100% (Bronze -> Gold, #353), so a `tier`
+    // event precedes each `complete` event, exactly as a single `report_completion`
+    // would emit them.
+    let tier = |m: &Address| {
+        (
+            client.address.clone(),
+            (symbol_short!("rep"), symbol_short!("tier")).into_val(&env),
+            (
+                m.clone(),
+                ReputationTier::Bronze,
+                ReputationTier::Gold,
+                10_000u32,
+            )
+                .into_val(&env),
+        )
+    };
+    let complete = |m: &Address| {
         (
             client.address.clone(),
             (symbol_short!("rep"), symbol_short!("complete")).into_val(&env),
-            (a.clone(), CTX).into_val(&env),
-        ),
-        (
-            client.address.clone(),
-            (symbol_short!("rep"), symbol_short!("complete")).into_val(&env),
-            (b.clone(), CTX).into_val(&env),
-        ),
-    ];
+            (m.clone(), CTX).into_val(&env),
+        )
+    };
+    let expected = vec![&env, tier(&a), complete(&a), tier(&b), complete(&b)];
     assert_eq!(env.events().all(), expected);
 }
 

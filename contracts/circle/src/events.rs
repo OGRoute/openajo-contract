@@ -289,6 +289,18 @@ pub struct CircleFeesWithdrawn {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["circle", "recurred"], data_format = "vec")]
+pub struct CircleRecurred {
+    pub previous_id: u32,
+    pub new_id: u32,
+}
+
+#[contractevent(topics = ["circle", "renewal_optout"], data_format = "vec")]
+pub struct CircleRenewalOptOut {
+    pub id: u32,
+    pub member: Address,
+}
+
 #[contractevent(topics = ["circle", "upgrade"], data_format = "single-value")]
 pub struct CircleUpgrade {
     pub new_wasm_hash: BytesN<32>,
@@ -724,6 +736,15 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
     .publish(env);
 }
 
+/// Emitted when a completed circle automatically creates its successor (#355).
+pub fn recurred(env: &Env, previous_id: u32, new_id: u32) {
+    CircleRecurred {
+        previous_id,
+        new_id,
+    }
+    .publish(env);
+}
+
 /// Emit the periodic metrics snapshot (#345).
 pub fn metrics(
     env: &Env,
@@ -739,6 +760,15 @@ pub fn metrics(
         total_circles,
         settlements,
         total_locked,
+    }
+    .publish(env);
+}
+
+/// Emitted when a member opts out of a circle's auto-renewal (#356).
+pub fn renewal_opt_out(env: &Env, id: u32, member: &Address) {
+    CircleRenewalOptOut {
+        id,
+        member: member.clone(),
     }
     .publish(env);
 }

@@ -14,3 +14,4 @@ ttl-helpers = { path = "../ttl-helpers" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+ed25519-dalek = "2"

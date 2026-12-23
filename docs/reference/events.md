@@ -56,6 +56,8 @@ Topic namespace: `circle`.
 | `exited` | `(id: u32, member: Address, refund: i128)` | `settle_cycle` exited a member who reached the circle's `max_misses`, returning `refund` of their deposit |
 | `payout` | `(id: u32, recipient: Address, amount: i128, cycle: u32, fee: i128)` | The pot is paid out |
 | `complete` | `id: u32` | The circle completes |
+| `recurred` | `(previous_id: u32, new_id: u32)` | A completed recurring circle creates its successor |
+| `renewal_optout` | `(id: u32, member: Address)` | A member opts out of the next renewal |
 | `cancel` | `id: u32` | An open circle is cancelled |
 | `expire` | `id: u32` | An unfilled circle is expired after its join deadline; the cancel events follow (#35) |
 | `creator` | `(id: u32, from: Address, to: Address)` | The creator role of an open circle is transferred (#36) |
@@ -96,6 +98,8 @@ Topic namespace: `rep`.
 | `init` | `admin: Address` (bare value) | The contract is initialized |
 | `complete` | `(member: Address, context: u64)` | A completion is recorded |
 | `default` | `(member: Address, context: u64)` | A default is recorded |
+| `tiers` | `(silver: u32, gold: u32)` | The admin changes reputation tier thresholds |
+| `tier` | `(member: Address, previous: ReputationTier, current: ReputationTier, score: u32)` | A member's reputation tier changes |
 | `correct` | `(member, before, after, reason_hash)` | The admin corrects a record |
 | `upgrade` | `new_wasm_hash: BytesN<32>` | The admin replaces the contract Wasm |
 | `propose_admin` | `new_admin: Address` | The admin proposes a new admin |
