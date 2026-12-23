@@ -483,8 +483,10 @@ fn non_creator_cancel_panics() {
     f.client.cancel(&id, b);
 }
 
+// A sole creator may leave, which cancels the circle (#37). With anyone else
+// in it the creator still cannot walk out.
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn creator_leave_panics() {
     let f = setup();
     let a = &f.members[0];
@@ -501,6 +503,7 @@ fn creator_leave_panics() {
         &false,
         &0u32,
     );
+    f.client.join(&id, &f.members[1]);
     f.client.leave(&id, a);
 }
 
@@ -718,7 +721,7 @@ fn create_circle_with_params_uses_bundle_and_defaults() {
     let a = &f.members[0];
     let id = f
         .client
-        .create_circle_with_params(a, &params(&f.token.address, 3));
+        .create_circle_with_params(a, &params(&f.env, &f.token.address, 3));
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.contribution, CONTRIB);
     assert_eq!(circle.deposit, DEPOSIT);
@@ -2481,6 +2484,7 @@ fn member_state(deposit_remaining: i128, received: bool, defaulted: bool) -> Mem
         defaulted,
         misses: 0,
         exited: false,
+        prepaid_cycles: 0,
     }
 }
 
@@ -2915,14 +2919,14 @@ fn paid_flags_removed_after_settlement() {
     f.client.settle_cycle(&id, &f.members[0]);
 
     // After settlement the Paid flags for cycle 0 must be absent from
-    // temporary storage.  `as_contract` runs the closure in the circle
-    // contract's storage context so we can inspect its temporary keys.
+    // persistent storage.  `as_contract` runs the closure in the circle
+    // contract's storage context so we can inspect its persistent keys.
     use crate::storage::DataKey;
     for m in [a, b, c] {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
                 .storage()
-                .temporary()
+                .persistent()
                 .has(&DataKey::Paid(id, 0, m.clone()))
         });
         assert!(
@@ -2950,7 +2954,7 @@ fn paid_flags_removed_even_after_deadline_settlement() {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
                 .storage()
-                .temporary()
+                .persistent()
                 .has(&DataKey::Paid(id, 0, m.clone()))
         });
         assert!(
@@ -2962,7 +2966,7 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     let c_absent = f.env.as_contract(&f.client.address, || {
         !f.env
             .storage()
-            .temporary()
+            .persistent()
             .has(&DataKey::Paid(id, 0, c.clone()))
     });
     assert!(c_absent);

@@ -184,6 +184,125 @@ fn supply_is_conserved_through_leaving_and_cancelling() {
     assert_eq!(circulating(&f), minted);
 }
 
+/// Sum of every member's prepaid balance (`prepaid_cycles * CONTRIB`), #41.
+fn prepaid_total(f: &Fixture, id: u32) -> i128 {
+    f.members
+        .iter()
+        .map(|m| f.client.get_member(&id, m).prepaid_cycles as i128 * CONTRIB)
+        .sum()
+}
+
+/// Invariant 2 extended for prepayment (#41): at any moment the contract
+/// escrows exactly the members' remaining deposits, plus their prepaid
+/// balances, plus the contributions already collected for the unsettled
+/// current cycle (including prepaid cycles applied to it).
+fn assert_escrow_accounts_for_prepayment(f: &Fixture, id: u32) {
+    let paid_now = f
+        .members
+        .iter()
+        .filter(|m| f.client.has_paid(&id, m))
+        .count() as i128;
+    assert_eq!(
+        escrowed(f),
+        deposits_remaining(f, id) + prepaid_total(f, id) + paid_now * CONTRIB,
+        "escrow does not match deposits + prepaid balances + current-cycle contributions"
+    );
+}
+
+#[test]
+fn supply_is_conserved_at_every_step_of_a_prepaid_circle() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let minted = circulating(&f);
+    let id = create_full_circle(&f);
+    assert_conserved(&f, minted);
+    assert_escrow_accounts_for_prepayment(&f, id);
+
+    // b prepays the remaining two cycles while cycle 0 is still unpaid:
+    // one prepaid cycle is applied to cycle 0 immediately, one waits in
+    // `prepaid_cycles`. Escrow grows by the full prepayment.
+    f.client.prepay_contribution(&id, b, &2);
+    assert_conserved(&f, minted);
+    assert_escrow_accounts_for_prepayment(&f, id);
+
+    // a prepays cycle 1 after paying cycle 0 directly: the prepaid cycle
+    // waits in the balance until cycle 1 becomes current.
+    f.client.contribute(&id, a);
+    f.client.prepay_contribution(&id, a, &1);
+    f.client.contribute(&id, c);
+    assert_conserved(&f, minted);
+    assert_escrow_accounts_for_prepayment(&f, id);
+
+    // Cycle 0 settles; both prepaid balances are applied to cycle 1.
+    f.client.settle_cycle(&id, a);
+    assert_conserved(&f, minted);
+    assert_escrow_accounts_for_prepayment(&f, id);
+
+    // Cycle 1: a and b are paid via prepayment, only c acts.
+    f.client.contribute(&id, c);
+    assert_conserved(&f, minted);
+    assert_escrow_accounts_for_prepayment(&f, id);
+    f.client.settle_cycle(&id, a);
+    assert_conserved(&f, minted);
+    assert_escrow_accounts_for_prepayment(&f, id);
+
+    // Cycle 2: nobody prepaid; everyone contributes in the window.
+    for m in f.members.iter() {
+        f.client.contribute(&id, m);
+        assert_conserved(&f, minted);
+        assert_escrow_accounts_for_prepayment(&f, id);
+    }
+    f.client.settle_cycle(&id, a);
+
+    // Completed cleanly: no prepaid balance survives, escrow is empty and
+    // supply is whole again.
+    assert_eq!(
+        f.client.get_circle(&id).status,
+        crate::types::CircleStatus::Completed
+    );
+    assert_eq!(prepaid_total(&f, id), 0);
+    assert_eq!(escrowed(&f), 0);
+    assert_eq!(circulating(&f), minted);
+    assert_conserved(&f, minted);
+}
+
+#[test]
+fn supply_is_conserved_when_prepaid_cycles_are_refunded_on_early_completion() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let minted = circulating(&f);
+    let id = create_full_circle(&f);
+
+    // b prepays all three cycles; c never pays and defaults in cycle 1, so
+    // the circle completes a cycle early and b's last prepaid cycle must
+    // come back rather than strand in the contract (#41).
+    f.client.prepay_contribution(&id, b, &3);
+    assert_conserved(&f, minted);
+    assert_escrow_accounts_for_prepayment(&f, id);
+
+    f.client.contribute(&id, a);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, a);
+    assert_conserved(&f, minted);
+    assert_escrow_accounts_for_prepayment(&f, id);
+
+    f.client.contribute(&id, a);
+    advance_past_deadline(&f, id);
+    f.client.settle_cycle(&id, a);
+    assert_eq!(
+        f.client.get_circle(&id).status,
+        crate::types::CircleStatus::Completed
+    );
+    assert_eq!(prepaid_total(&f, id), 0);
+    assert_eq!(escrowed(&f), 0);
+    assert_eq!(circulating(&f), minted);
+    assert_conserved(&f, minted);
+    // c's whole deposit was slashed; b got the unused 100 back.
+    assert_eq!(f.token.balance(c), 1_000 - DEPOSIT);
+    assert_eq!(f.token.balance(b), 1_050);
+    assert_eq!(f.token.balance(a), 1_100);
+}
+
 // ---- Property-based settlement tests ----------------------------------------
 //
 // The tests above replay hand-written scenarios. These generate whole circles

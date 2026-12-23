@@ -23,11 +23,16 @@ map against these numbers.
 | 9 | `Defaulted` | The member has defaulted and cannot contribute |
 | 10 | `NotDue` | `settle_cycle` called before the cycle is due |
 | 11 | `IsCreator` | The creator tried to `leave` or `remove_member` themselves (must `cancel`) |
-| 12 | `BadParams` | Invalid `create_circle` parameters (including `size > MAX_CIRCLE_SIZE` and `contribution` below `config.min_contribution`), or a negative `set_min_contribution` amount |
+| 12 | `BadParams` | Invalid `create_circle` parameters (including `size > MAX_CIRCLE_SIZE`, metadata over the UTF-8 byte limit, or `contribution` below `config.min_contribution`), or a negative `set_min_contribution` amount |
 | 13 | `NotCreator` | A non-creator tried a creator-only action |
 | 19 | `Exited` | The member was exited after reaching the circle's `max_misses` and cannot contribute or hold a payout position |
-| 23 | `NotAdmin` | The `admin` argument to `upgrade` or `propose_admin` is not the stored admin |
-| 24 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller |
+| 23 | `Unauthorized` | `join_circle` used a missing or incorrect invite code for an invite-only circle |
+| 24 | `NotInvited` | `join` by an address the creator has not invited, on an invite-only circle with no invite code set (#38) |
+| 25 | `TooManyDefaults` | `join` by an address whose recorded defaults exceed the circle's `max_defaults` gate (#39) |
+| 26 | `Paused` | Creating, joining, contributing or prepaying while the admin has the contract paused (#34) |
+| 27 | `JoinClosed` | `join` after the circle's `join_deadline` (#35) |
+| 28 | `NotAdmin` | The `admin` argument to `upgrade` or `propose_admin` is not the stored admin |
+| 29 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller |
 
 ## `reputation`
 
@@ -37,7 +42,7 @@ map against these numbers.
 | 2 | `AlreadyInitialized` | `initialize` is called a second time |
 | 3 | `NotAdmin` | A non-admin called `set_reporter`, `upgrade`, `propose_admin` or `correct` |
 | 4 | `NotReporter` | A non-allow-listed contract tried to report |
-| 7 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller |
+| 12 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller |
 
 ## A note for contributors
 

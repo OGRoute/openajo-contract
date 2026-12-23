@@ -1,7 +1,7 @@
 //! Storage keys and helpers for the circle contract.
 
 use soroban_sdk::{contracttype, panic_with_error, Address, Env, Vec};
-use ttl_helpers::extend_persistent;
+use ttl_helpers::{extend_persistent, TTL_EXTEND};
 
 use crate::errors::Error;
 use crate::types::{Circle, GlobalConfig, MemberState};
@@ -21,7 +21,8 @@ pub enum DataKey {
     Members(u32),
     /// MemberState by (circle, address) — persistent storage.
     Member(u32, Address),
-    /// bool contributed for (circle, cycle, address) — temporary storage.
+    /// bool contributed for (circle, cycle, address) — persistent storage,
+    /// removed when the cycle settles.
     Paid(u32, u32, Address),
     /// Re-entrancy guard: set while settle_due_cycle is executing for this
     /// circle — instance storage.
@@ -39,6 +40,13 @@ pub enum DataKey {
     /// bool marker: a token address permitted when the allow-list is enabled
     /// (#260) — persistent storage.
     TokenAllowed(Address),
+    /// bool marker: the creator has invited this address to join this
+    /// invite-only circle (#38) — persistent storage. Written by `invite`,
+    /// consumed (removed) when the address joins.
+    Invited(u32, Address),
+    /// bool: set while the admin has paused new funds entering (#34).
+    /// Instance storage.
+    Paused,
 }
 
 /// Read the global config from instance storage.
@@ -94,12 +102,84 @@ pub fn write_member(env: &Env, id: u32, member: &Address, state: &MemberState) {
     extend_persistent(env, &key);
 }
 
+/// Assumed ledger close time, used to turn seconds into ledgers.
+const LEDGER_SECS: u64 = 5;
+
+/// Record that `member` has paid for `cycle` (#17).
+///
+/// The flag decides whether settlement slashes the member, so it is persistent
+/// storage: if it ever outlives its TTL it is archived and has to be restored,
+/// and is never silently read as "unpaid". Its TTL runs to the cycle deadline
+/// plus grace, plus `TTL_EXTEND` to leave time for a late settlement, capped at
+/// the network maximum.
+pub fn write_paid(env: &Env, id: u32, cycle: u32, member: &Address, circle: &Circle) {
+    let key = DataKey::Paid(id, cycle, member.clone());
+    env.storage().persistent().set(&key, &true);
+
+    let deadline = circle
+        .started_at
+        .saturating_add((u64::from(cycle) + 1).saturating_mul(circle.period_secs))
+        .saturating_add(circle.grace_secs);
+    let remaining = deadline.saturating_sub(env.ledger().timestamp());
+    let ledgers = (remaining / LEDGER_SECS)
+        .saturating_add(u64::from(TTL_EXTEND))
+        .min(u64::from(env.storage().max_ttl())) as u32;
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, ledgers, ledgers);
+}
+
+/// Delete a `Paid` flag once its cycle is settled or skipped.
+pub fn remove_paid(env: &Env, id: u32, cycle: u32, member: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::Paid(id, cycle, member.clone()));
+}
+
 /// Check if a member has paid for a given cycle.
 pub fn is_paid(env: &Env, id: u32, cycle: u32, member: &Address) -> bool {
     env.storage()
-        .temporary()
+        .persistent()
         .get(&DataKey::Paid(id, cycle, member.clone()))
         .unwrap_or(false)
+}
+
+/// Whether `state` counts as paid for `cycle`: they contributed (or a
+/// sponsor did via `contribute_for`), or a prepaid cycle is applied to it
+/// (#40 #41). Prepaid cycles are normally consumed eagerly — applied to the
+/// current cycle the moment it becomes current — so the `prepaid_cycles`
+/// half of this check is the safety net for any path that reaches settlement
+/// or a view with a prepaid balance not yet applied to `cycle`.
+pub fn is_paid_or_prepaid(
+    env: &Env,
+    id: u32,
+    cycle: u32,
+    member: &Address,
+    state: &MemberState,
+) -> bool {
+    is_paid(env, id, cycle, member) || state.prepaid_cycles > 0
+}
+
+/// Whether the creator has invited `member` to circle `id` (#38).
+pub fn is_invited(env: &Env, id: u32, member: &Address) -> bool {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Invited(id, member.clone()))
+        .unwrap_or(false)
+}
+
+/// Record an invitation and extend its TTL.
+pub fn write_invite(env: &Env, id: u32, member: &Address) {
+    let key = DataKey::Invited(id, member.clone());
+    env.storage().persistent().set(&key, &true);
+    extend_persistent(env, &key);
+}
+
+/// Consume an invitation (on join, or when the member record is deleted).
+pub fn remove_invite(env: &Env, id: u32, member: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::Invited(id, member.clone()));
 }
 
 /// Read the custom payout order for a circle, if one has been set.

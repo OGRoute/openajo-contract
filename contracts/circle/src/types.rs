@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, BytesN};
+use soroban_sdk::{contracttype, Address, Bytes, BytesN};
 
 #[contracttype]
 #[derive(Clone)]
@@ -107,11 +107,29 @@ pub struct Circle {
     /// imposes no gate, so anyone may join. Checked against the `reputation`
     /// contract's `get_score` at join time (#263).
     pub min_score: Option<u32>,
+    /// Maximum number of recorded defaults (`reputation.defaulted`) a member
+    /// may have to `join`. `None` imposes no gate, so anyone may join — the
+    /// base layer stays open (#39). `Some(0)` refuses any address with a
+    /// prior default. Checked against the `reputation` contract's
+    /// `get_reputation` at join time; the creator is never checked.
+    pub max_defaults: Option<u32>,
+    /// Human-readable UTF-8 name, limited to 64 bytes.
+    pub name: Bytes,
+    /// Optional human-readable UTF-8 description, limited to 256 bytes.
+    pub description: Option<Bytes>,
+    /// Whether joining requires a valid invite code.
+    pub invite_only: bool,
+    /// SHA-256 hash of the current invite code, when one has been set.
+    pub invite_hash: Option<BytesN<32>>,
     /// Contributions already escrowed for cycles the admin skipped with
     /// `force_skip_cycle` (#224), raw token units. Added to the next
     /// settled cycle's pot so skipping a payout does not strand funds or
     /// lose member contributions. 0 unless a cycle was skipped.
     pub carried_pot: i128,
+    /// Last ledger timestamp (inclusive) at which the circle accepts joins
+    /// (#35). After it, anyone may `expire` a circle that is still `Open`.
+    /// `None` = no deadline. Set at creation through `CircleParams`.
+    pub join_deadline: Option<u64>,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -129,6 +147,18 @@ pub struct CircleParams {
     /// Minimum reputation score (0–100) required to join; `None` = open to all.
     /// See [`Circle::min_score`] (#263).
     pub min_score: Option<u32>,
+    /// Maximum recorded defaults required to join; `None` = open to all.
+    /// See [`Circle::max_defaults`] (#39).
+    pub max_defaults: Option<u32>,
+    /// Human-readable UTF-8 name, limited to 64 bytes.
+    pub name: Bytes,
+    /// Optional human-readable UTF-8 description, limited to 256 bytes.
+    pub description: Option<Bytes>,
+    /// When true, joining requires an invite code set by the creator.
+    pub invite_only: bool,
+    /// See [`Circle::join_deadline`] (#35). Must be in the future. `None` = no
+    /// deadline.
+    pub join_deadline: Option<u64>,
 }
 
 #[contracttype]
@@ -143,6 +173,33 @@ pub struct MemberState {
     /// by `settle_cycle`. An exited member is out of the rotation like a
     /// defaulted one, but had what was left of their deposit returned.
     pub exited: bool,
+    /// Future cycles after the current one whose contribution this member
+    /// has already escrowed via `prepay_contribution` (#41). One prepaid
+    /// cycle is consumed when its cycle becomes current (the member then
+    /// counts as paid for it, exactly as if they had called `contribute`
+    /// in that cycle's window), so between cycles this only ever counts
+    /// cycles strictly after `current_cycle` — plus, transiently inside
+    /// `prepay_contribution` itself, the current cycle before it is marked
+    /// paid. Escrow held for a circle is therefore the sum of
+    /// `deposit_remaining` plus `prepaid_cycles * contribution` over its
+    /// members, plus contributions already collected for the unsettled
+    /// current cycle. Whatever is left when a circle completes early is
+    /// refunded at completion.
+    pub prepaid_cycles: u32,
+}
+
+/// Mirror of the `reputation` contract's `Reputation` record, returned by
+/// its `get_reputation` view. Duplicated here because `circle` talks to
+/// `reputation` through a minimal client interface (see `ReputationIface`
+/// in `lib.rs`) rather than depending on that crate; the fields, order and
+/// types must match exactly for the cross-contract call to decode (#39).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReputationRecord {
+    pub completed: u32,
+    pub defaulted: u32,
+    pub last_completed_at: Option<u64>,
+    pub last_defaulted_at: Option<u64>,
 }
 
 impl MemberState {
@@ -154,6 +211,7 @@ impl MemberState {
             defaulted: false,
             misses: 0,
             exited: false,
+            prepaid_cycles: 0,
         }
     }
 

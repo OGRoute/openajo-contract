@@ -1,0 +1,54 @@
+name: WASM size
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Compare with base
+    runs-on: ubuntu-latest
+    env:
+      STELLAR_CLI_VERSION: 28.1.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: wasm32v1-none
+
+      - name: Install stellar CLI
+        run: |
+          curl -sSfL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C /usr/local/bin stellar
+
+      - name: Build and measure
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sizes"
+          stellar contract build
+          python3 scripts/ci/wasm_size.py measure target/wasm32v1-none/release "$RUNNER_TEMP/sizes/head.json"
+          git worktree add "$RUNNER_TEMP/base" "$BASE_SHA"
+          (cd "$RUNNER_TEMP/base" && stellar contract build)
+          python3 scripts/ci/wasm_size.py measure "$RUNNER_TEMP/base/target/wasm32v1-none/release" "$RUNNER_TEMP/sizes/base.json"
+          python3 scripts/ci/wasm_size.py report "$RUNNER_TEMP/sizes/base.json" "$RUNNER_TEMP/sizes/head.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm-size
+          path: ${{ runner.temp }}/sizes
+
+      - name: Test the CI scripts
+        run: python3 -m unittest discover -s scripts/ci
