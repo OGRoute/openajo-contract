@@ -74,6 +74,7 @@ fn supply_is_conserved_at_every_step_of_a_clean_circle() {
             assert_conserved(&f, minted);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         assert_conserved(&f, minted);
     }
 
@@ -101,6 +102,7 @@ fn escrow_equals_remaining_deposits_between_cycles() {
             );
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         if cycle < 2 {
             assert_escrow_is_only_deposits(&f, id);
             assert_eq!(deposits_remaining(&f, id), 3 * DEPOSIT);
@@ -124,6 +126,7 @@ fn supply_is_conserved_when_a_member_is_slashed_and_defaults() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_conserved(&f, minted);
     assert_escrow_is_only_deposits(&f, id);
     assert_eq!(
@@ -136,6 +139,7 @@ fn supply_is_conserved_when_a_member_is_slashed_and_defaults() {
     f.client.contribute(&id, b);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_conserved(&f, minted);
 
     let st = f.client.get_member(&id, c);
@@ -373,6 +377,7 @@ mod generated {
                 advance_past_deadline_sized(&f, id);
             }
             f.client.settle_cycle(&id, &f.members[0]);
+            crate::test_utils::assert_balance_invariant_sized(&f, id);
             assert_eq!(
                 circulating(&f) + escrowed(&f),
                 minted,

@@ -98,7 +98,13 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `creator` | `Address` | Creates the circle and becomes its first member |
-| `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above |
+| `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above, plus `max_misses`, `min_score`, `slash_bps` and `post_payout_lock_secs` |
+
+`CircleParams` is where new circle settings live, so it is the only way to set
+`slash_bps` (the fraction of a missed contribution taken from the deposit, in
+basis points; `10_000` = all of it, which is what the other constructors use)
+and `post_payout_lock_secs` (how long after being paid a member must stay
+before they may `leave`; `0` = no lock).
 
 ### While a circle is `Open`
 
@@ -114,6 +120,7 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 
 | Function | Auth | Parameters | What it does |
 | --- | --- | --- | --- |
+| `leave(circle_id, member)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: a member who has already been paid, not the creator | Marks the member `exited` and returns what is left of their deposit, once `post_payout_lock_secs` has elapsed since their payout. Reverts `BadStatus` inside the lock window, and for any member still owed a payout |
 | `contribute(circle_id, member)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: paying member | Pays the member's contribution for the current cycle |
 | `contribute_for(circle_id, payer, member)` | `payer` | `circle_id: u32`: the circle<br>`payer: Address`: sponsor who funds it<br>`member: Address`: member credited as paid | Pays a member's contribution on their behalf (#40); the member need not sign |
 | `prepay_contribution(circle_id, member, cycles)` | `member` | `circle_id: u32`: the circle<br>`member: Address`: prepaying member<br>`cycles: u32`: cycles to fund from the earliest unpaid one | Escrows several cycles up front (#41); applied automatically per cycle, refunded if the circle ends early |

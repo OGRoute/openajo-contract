@@ -130,6 +130,16 @@ pub struct Circle {
     /// (#35). After it, anyone may `expire` a circle that is still `Open`.
     /// `None` = no deadline. Set at creation through `CircleParams`.
     pub join_deadline: Option<u64>,
+    /// Fraction of a missed contribution taken from the member's deposit at
+    /// settlement, in basis points (#228). 10 000 = the whole contribution,
+    /// which is the default and the behaviour before this field existed;
+    /// 5 000 = half; 0 = no slash at all. Capped at
+    /// [`MAX_SLASH_BPS`](crate::MAX_SLASH_BPS).
+    pub slash_bps: u32,
+    /// How long after receiving the pot a member must stay in the circle
+    /// before they may `leave`, in seconds (#227). 0 = no lock. See
+    /// [`MemberState::received_at`].
+    pub post_payout_lock_secs: u64,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -159,6 +169,42 @@ pub struct CircleParams {
     /// See [`Circle::join_deadline`] (#35). Must be in the future. `None` = no
     /// deadline.
     pub join_deadline: Option<u64>,
+    /// See [`Circle::slash_bps`]. 10 000 = slash the full missed
+    /// contribution (#228).
+    pub slash_bps: u32,
+    /// See [`Circle::post_payout_lock_secs`]. 0 = no lock (#227).
+    pub post_payout_lock_secs: u64,
+}
+
+/// Where an anchor deposit stands (#341).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AnchorDepositStatus {
+    /// Opened by the anchor and waiting for the fiat side to complete.
+    Pending,
+    /// The anchor confirmed it and the member was credited.
+    Confirmed,
+    /// The timeout passed without a confirmation; it can no longer be confirmed.
+    Expired,
+}
+
+/// A contribution an anchor has promised to fund once a member's fiat deposit
+/// (SEP-24 or SEP-31) completes off-chain (#341). The contract holds no funds
+/// for it while it is pending: the tokens are pulled from the anchor on
+/// confirmation, so a deposit that times out needs no refund.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AnchorDeposit {
+    pub anchor: Address,
+    pub circle_id: u32,
+    /// The member the contribution will be credited to.
+    pub member: Address,
+    /// The circle's contribution when the deposit was opened.
+    pub amount: i128,
+    pub opened_at: u64,
+    /// The last second the anchor may confirm (inclusive).
+    pub expires_at: u64,
+    pub status: AnchorDepositStatus,
 }
 
 #[contracttype]
@@ -186,6 +232,11 @@ pub struct MemberState {
     /// current cycle. Whatever is left when a circle completes early is
     /// refunded at completion.
     pub prepaid_cycles: u32,
+    /// Ledger timestamp when this member's turn was consumed — when they
+    /// were paid the pot, or when `force_skip_cycle` forfeited their turn
+    /// (#227). 0 while `received` is false. The circle's
+    /// `post_payout_lock_secs` is measured from here.
+    pub received_at: u64,
 }
 
 /// Mirror of the `reputation` contract's `Reputation` record, returned by
@@ -212,6 +263,7 @@ impl MemberState {
             misses: 0,
             exited: false,
             prepaid_cycles: 0,
+            received_at: 0,
         }
     }
 
