@@ -367,6 +367,8 @@
     [],
     [],
     [],
+    [],
+    [],
     []
   ],
   "ledger": {
@@ -1562,6 +1564,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "post_payout_lock_secs"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "randomize_order"
                     },
                     "val": {
@@ -1574,6 +1584,14 @@
                     },
                     "val": {
                       "u32": 3
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "slash_bps"
+                    },
+                    "val": {
+                      "u32": 10000
                     }
                   },
                   {
@@ -1698,6 +1716,14 @@
                     "val": {
                       "bool": true
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "received_at"
+                    },
+                    "val": {
+                      "u64": "4201"
+                    }
                   }
                 ]
               }
@@ -1777,6 +1803,14 @@
                     "val": {
                       "bool": false
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "received_at"
+                    },
+                    "val": {
+                      "u64": "0"
+                    }
                   }
                 ]
               }
@@ -1855,6 +1889,14 @@
                     },
                     "val": {
                       "bool": false
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "received_at"
+                    },
+                    "val": {
+                      "u64": "0"
                     }
                   }
                 ]

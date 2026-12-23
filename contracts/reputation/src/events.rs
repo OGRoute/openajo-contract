@@ -7,7 +7,7 @@
 //! `docs/reference/events.md`; `test_events.rs` pins every shape.
 
 use crate::types::{Reputation, ReputationTier};
-use soroban_sdk::{contractevent, Address, Bytes, Env};
+use soroban_sdk::{contractevent, Address, Bytes, BytesN, Env};
 
 #[contractevent(topics = ["rep", "init"], data_format = "single-value")]
 pub struct RepInit {
@@ -57,6 +57,21 @@ pub struct RepTierChanged {
 pub struct RepTierThresholdsSet {
     pub silver: u32,
     pub gold: u32,
+}
+
+#[contractevent(topics = ["rep", "upgrade"], data_format = "single-value")]
+pub struct RepUpgrade {
+    pub new_wasm_hash: BytesN<32>,
+}
+
+#[contractevent(topics = ["rep", "propose_admin"], data_format = "single-value")]
+pub struct RepAdminProposed {
+    pub new_admin: Address,
+}
+
+#[contractevent(topics = ["rep", "accept_admin"], data_format = "single-value")]
+pub struct RepAdminAccepted {
+    pub new_admin: Address,
 }
 
 /// Emitted once when the contract is initialized, so monitors can see which
@@ -120,6 +135,7 @@ pub fn correction(
     .publish(env);
 }
 
+/// Emitted when a member's reputation tier changes (#353).
 pub fn tier_changed(
     env: &Env,
     member: &Address,
@@ -136,6 +152,34 @@ pub fn tier_changed(
     .publish(env);
 }
 
+/// Emitted when the admin replaces the contract Wasm (#31). `new_wasm_hash`
+/// is the hash installed with `env.deployer().update_current_contract_wasm`.
+pub fn upgrade(env: &Env, new_wasm_hash: &BytesN<32>) {
+    RepUpgrade {
+        new_wasm_hash: new_wasm_hash.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the admin sets the silver/gold tier thresholds (#353).
 pub fn tier_thresholds_set(env: &Env, silver: u32, gold: u32) {
     RepTierThresholdsSet { silver, gold }.publish(env);
+}
+
+/// Emitted when the current admin proposes a new admin (#33). The proposal
+/// takes effect only after `accept_admin` is called by `new_admin`.
+pub fn admin_proposed(env: &Env, new_admin: &Address) {
+    RepAdminProposed {
+        new_admin: new_admin.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the proposed admin accepts the transfer and becomes the
+/// stored admin (#33).
+pub fn admin_accepted(env: &Env, new_admin: &Address) {
+    RepAdminAccepted {
+        new_admin: new_admin.clone(),
+    }
+    .publish(env);
 }

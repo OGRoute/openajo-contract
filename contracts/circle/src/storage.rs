@@ -1,9 +1,9 @@
 //! Storage keys and helpers for the circle contract.
 
-use soroban_sdk::{contracttype, panic_with_error, Address, Env, Vec};
-use ttl_helpers::{extend_persistent, extend_persistent_long, TTL_EXTEND};
+use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
+use ttl_helpers::{extend_persistent, extend_persistent_long, TTL_EXTEND, TTL_THRESHOLD};
 
-use crate::errors::Error;
+use crate::errors::{fail, Error};
 use crate::types::{Circle, GlobalConfig, MemberState};
 
 #[contracttype]
@@ -11,6 +11,8 @@ use crate::types::{Circle, GlobalConfig, MemberState};
 pub enum DataKey {
     /// GlobalConfig — instance storage.
     Config,
+    /// Proposed next admin awaiting acceptance — instance storage.
+    PendingAdmin,
     /// u32 total circles ever created — instance storage.
     Count,
     /// Circle by id — persistent storage.
@@ -51,6 +53,18 @@ pub enum DataKey {
     AutoRenew(u32),
     /// The completed circle that automatically created this circle.
     RenewalParent(u32),
+    /// u32: circles currently `Active` (#345) — instance storage.
+    ActiveCircles,
+    /// u64: settlements processed since deployment (#345) — instance storage.
+    Settlements,
+    /// u32: emit a metrics event every this many settlements; 0 = off
+    /// (#345) — instance storage.
+    MetricsInterval,
+    /// bool marker: this address is an anchor the admin trusts to open and
+    /// confirm deposits (#341) — persistent storage.
+    Anchor(Address),
+    /// AnchorDeposit by the anchor's own reference (#341) — persistent storage.
+    AnchorDeposit(BytesN<32>),
 }
 
 /// Read the global config from instance storage.
@@ -58,7 +72,7 @@ pub fn read_config(env: &Env) -> GlobalConfig {
     env.storage()
         .instance()
         .get(&DataKey::Config)
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized))
+        .unwrap_or_else(|| fail(env, Error::NotInitialized, "read_config", None, None))
 }
 
 /// Read a circle from persistent storage.
@@ -67,7 +81,7 @@ pub fn read_circle(env: &Env, id: u32) -> Circle {
         .storage()
         .persistent()
         .get(&DataKey::Circle(id))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotFound));
+        .unwrap_or_else(|| fail(env, Error::NotFound, "read_circle", Some(id), None));
     let auto_renew_key = DataKey::AutoRenew(id);
     if env.storage().persistent().has(&auto_renew_key) {
         extend_persistent(env, &auto_renew_key);
@@ -87,7 +101,7 @@ pub fn read_members(env: &Env, id: u32) -> Vec<Address> {
     env.storage()
         .persistent()
         .get(&DataKey::Members(id))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotFound))
+        .unwrap_or_else(|| fail(env, Error::NotFound, "read_members", Some(id), None))
 }
 
 /// Write the member list for a circle and extend its TTL.
@@ -103,7 +117,7 @@ pub fn read_member(env: &Env, id: u32, member: &Address) -> MemberState {
         .storage()
         .persistent()
         .get(&DataKey::Member(id, member.clone()))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotMember));
+        .unwrap_or_else(|| fail(env, Error::NotMember, "read_member", Some(id), Some(member)));
     let renewal_key = DataKey::RenewalOptOut(id, member.clone());
     if env.storage().persistent().has(&renewal_key) {
         extend_persistent_long(env, &renewal_key);
@@ -124,6 +138,54 @@ pub fn write_member(env: &Env, id: u32, member: &Address, state: &MemberState) {
 
 /// Assumed ledger close time, used to turn seconds into ledgers.
 const LEDGER_SECS: u64 = 5;
+
+/// Keep a circle usable across at least one full cycle (period plus grace).
+///
+/// Writes alone give an entry `TTL_EXTEND` (~30 days), and `contribute`
+/// writes neither the circle nor its members, so a long-period circle could
+/// have entries archived while it holds funds. This extends the `Circle` and
+/// `Members` entries, and the instance, whenever fewer than one cycle plus
+/// `TTL_THRESHOLD` ledgers remain; above that it costs no rent. Capped at the
+/// network maximum.
+pub fn bump_circle(env: &Env, id: u32, circle: &Circle) {
+    let (threshold, extend_to) = cycle_ttl(env, circle);
+    env.storage().instance().extend_ttl(threshold, extend_to);
+    let persistent = env.storage().persistent();
+    persistent.extend_ttl(&DataKey::Circle(id), threshold, extend_to);
+    persistent.extend_ttl(&DataKey::Members(id), threshold, extend_to);
+    let order = DataKey::PayoutOrder(id);
+    if persistent.has(&order) {
+        persistent.extend_ttl(&order, threshold, extend_to);
+    }
+}
+
+/// [`bump_circle`] for one member's entry, which must exist.
+pub fn bump_member(env: &Env, id: u32, member: &Address, circle: &Circle) {
+    let (threshold, extend_to) = cycle_ttl(env, circle);
+    env.storage().persistent().extend_ttl(
+        &DataKey::Member(id, member.clone()),
+        threshold,
+        extend_to,
+    );
+}
+
+/// [`bump_circle`] plus every member's entry: for the moments a whole cycle
+/// starts (activation, settlement), when members who never call anything must
+/// still be live at the next settlement.
+pub fn bump_cycle(env: &Env, id: u32, circle: &Circle, members: &Vec<Address>) {
+    bump_circle(env, id, circle);
+    for m in members.iter() {
+        bump_member(env, id, &m, circle);
+    }
+}
+
+/// `(threshold, extend_to)` in ledgers for this circle's cycle length.
+fn cycle_ttl(env: &Env, circle: &Circle) -> (u32, u32) {
+    let cycle = circle.period_secs.saturating_add(circle.grace_secs) / LEDGER_SECS;
+    let max = u64::from(env.storage().max_ttl());
+    let capped = |margin: u32| cycle.saturating_add(u64::from(margin)).min(max) as u32;
+    (capped(TTL_THRESHOLD), capped(TTL_EXTEND))
+}
 
 /// Record that `member` has paid for `cycle` (#17).
 ///

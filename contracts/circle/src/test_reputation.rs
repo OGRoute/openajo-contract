@@ -22,6 +22,7 @@ fn run_clean_circle(f: &Fixture) -> u32 {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(f, id);
     }
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
     id
@@ -58,6 +59,7 @@ fn a_default_in_one_circle_survives_a_clean_circle_later() {
         f.client.contribute(&first, b);
         advance_past_deadline(&f, first);
         f.client.settle_cycle(&first, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, first);
     }
     assert!(f.client.get_member(&first, c).defaulted);
     assert_eq!(f.rep.get_reputation(c).defaulted, 1);
@@ -164,10 +166,14 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
     f.client.contribute(&circle_b, b);
     f.client.contribute(&circle_b, c);
     f.client.settle_cycle(&circle_b, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, circle_b);
+    // #227: b is paid B's first pot here, which stamps `received_at`.
+    let b_paid_in_b = f.env.ledger().timestamp();
     f.client.contribute(&circle_a, a);
     f.client.contribute(&circle_a, b);
     advance_past_deadline(&f, circle_a);
     f.client.settle_cycle(&circle_a, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, circle_a);
 
     // The slash in A only touches c's record in A.
     let c_in_a = f.client.get_member(&circle_a, c);
@@ -182,6 +188,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             misses: 0,
             exited: false,
             prepaid_cycles: 0,
+            received_at: 0,
         }
     );
     assert_eq!(f.client.get_circle(&circle_b).slashed_total, 0);
@@ -192,6 +199,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
     f.client.contribute(&circle_a, b);
     advance_past_deadline(&f, circle_a);
     f.client.settle_cycle(&circle_a, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, circle_a);
     assert_eq!(
         f.client.get_circle(&circle_a).status,
         CircleStatus::Completed
@@ -206,6 +214,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             misses: 2,
             exited: false,
             prepaid_cycles: 0,
+            received_at: 0,
         }
     );
     assert_eq!(f.rep.get_reputation(c).defaulted, 1);
@@ -225,6 +234,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
             misses: 0,
             exited: false,
             prepaid_cycles: 0,
+            received_at: 0,
         }
     );
 
@@ -233,6 +243,8 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
     f.client.contribute(&circle_b, b);
     f.client.contribute(&circle_b, c);
     f.client.settle_cycle(&circle_b, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, circle_b);
+    let c_paid_in_b = f.env.ledger().timestamp();
     assert_eq!(
         f.client.get_circle(&circle_b).status,
         CircleStatus::Completed
@@ -248,6 +260,7 @@ fn a_default_in_one_circle_does_not_leak_into_a_concurrent_one() {
                 misses: 0,
                 exited: false,
                 prepaid_cycles: 0,
+                received_at: if m == c { c_paid_in_b } else { b_paid_in_b },
             }
         );
     }
@@ -328,6 +341,7 @@ fn each_member_is_reported_exactly_once_per_circle() {
         f.client.contribute(&id, b);
         advance_past_deadline(&f, id);
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         if f.client.get_circle(&id).status == CircleStatus::Active {
             // A slash that leaves the member solvent reports nothing.
             assert_reported(&f, &everyone, &before, &[None; 4]);
@@ -344,11 +358,13 @@ fn each_member_is_reported_exactly_once_per_circle() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     for _cycle in 1..3u32 {
         f.client.contribute(&id, b);
         f.client.contribute(&id, c);
         advance_past_deadline(&f, id);
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
     }
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
     assert!(f.client.get_member(&id, a).received);
@@ -379,6 +395,7 @@ fn each_member_is_reported_exactly_once_per_circle() {
         }
         advance_past_deadline(&f, id);
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         if f.client.get_circle(&id).status == CircleStatus::Active {
             assert_reported(&f, &everyone, &before, &[None, None, None, Some(D)]);
         }
@@ -414,10 +431,12 @@ fn each_member_is_reported_exactly_once_per_circle() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_reported(&f, &everyone, &before, &[None; 4]);
     f.client.contribute(&id, a);
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_circle(&id).status, CircleStatus::Completed);
     assert_reported(&f, &everyone, &before, &[Some(C), Some(D), Some(D), None]);
 
