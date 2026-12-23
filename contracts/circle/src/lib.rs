@@ -88,7 +88,9 @@ use soroban_sdk::{
 };
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
-use types::{Circle, CircleParams, CircleStatus, GlobalConfig, MemberState, ReputationRecord};
+use types::{
+    Circle, CircleParams, CircleStatus, GlobalConfig, MemberState, PayoutSchedule, ReputationRecord,
+};
 
 /// Maximum number of circles returned by `get_circles` per call.
 pub const MAX_PAGE_SIZE: u32 = 50;
@@ -303,28 +305,25 @@ impl CircleContract {
     /// Creator only: open a new circle using a [`CircleParams`] bundle. This is
     /// the way to set `max_misses`.
     pub fn create_circle_with_params(env: Env, creator: Address, params: CircleParams) -> u32 {
-        create_circle_inner(
-            env,
-            creator,
-            params.token,
-            params.contribution,
-            params.deposit,
-            params.size,
-            params.period_secs,
-            0,
-            None,
-            0,
-            false,
-            false,
-            0,
-            params.max_misses,
-            params.min_score,
-            params.max_defaults,
-            params.name,
-            params.description,
-            params.invite_only,
-            params.join_deadline,
-        )
+        create_circle_from_params(env, creator, params)
+    }
+
+    /// Creator only: create a circle using a named payout interval. The
+    /// schedule overrides `params.period_secs`; `Custom` preserves arbitrary
+    /// periods and is validated like the existing raw-period entry points.
+    pub fn create_circle_with_schedule(
+        env: Env,
+        creator: Address,
+        mut params: CircleParams,
+        schedule: PayoutSchedule,
+    ) -> u32 {
+        params.period_secs = match schedule {
+            PayoutSchedule::Weekly => 604_800,
+            PayoutSchedule::Biweekly => 1_209_600,
+            PayoutSchedule::Monthly => 2_592_000,
+            PayoutSchedule::Custom(period_secs) => period_secs,
+        };
+        create_circle_from_params(env, creator, params)
     }
 
     /// Member only: join an Open circle, escrowing the deposit. Activates the
@@ -1132,6 +1131,31 @@ fn cancel_open_circle(env: &Env, circle_id: u32, mut circle: Circle) {
     release_open_slot(env, &circle.creator);
 }
 
+fn create_circle_from_params(env: Env, creator: Address, params: CircleParams) -> u32 {
+    create_circle_inner(
+        env,
+        creator,
+        params.token,
+        params.contribution,
+        params.deposit,
+        params.size,
+        params.period_secs,
+        0,
+        None,
+        0,
+        false,
+        false,
+        0,
+        params.max_misses,
+        params.min_score,
+        params.max_defaults,
+        params.name,
+        params.description,
+        params.invite_only,
+        params.join_deadline,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_circle_inner(
     env: Env,
@@ -1461,3 +1485,6 @@ mod test_issues_38_39_40_41;
 
 #[cfg(test)]
 mod test_token_auth;
+
+#[cfg(test)]
+mod test_issue_357;

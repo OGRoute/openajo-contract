@@ -100,6 +100,13 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 | `creator` | `Address` | Creates the circle and becomes its first member |
 | `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above |
 
+#### `create_circle_with_schedule(creator, params, schedule) -> u32`
+
+Creates a circle from `CircleParams`, replacing `params.period_secs` with a
+named schedule. `schedule` is `Weekly` (604,800 seconds), `Biweekly`
+(1,209,600), `Monthly` (2,592,000), or `Custom(period_secs)`. Existing
+creation entry points continue to accept raw `period_secs`.
+
 ### While a circle is `Open`
 
 | Function | Auth | Parameters | What it does |

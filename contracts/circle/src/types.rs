@@ -1,5 +1,15 @@
 use soroban_sdk::{contracttype, Address, Bytes, BytesN};
 
+/// Common payout intervals, resolved to seconds when a circle is created.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PayoutSchedule {
+    Weekly,
+    Biweekly,
+    Monthly,
+    Custom(u64),
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub struct GlobalConfig {
