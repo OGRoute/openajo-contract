@@ -12,6 +12,7 @@
   * [Sequence diagrams](design/lifecycle.md#sequence-diagrams)
 * [Deposits, slashing & default](design/deposits-and-default.md)
 * [Settlement](design/settlement.md)
+* [Anchor deposits](design/anchor-deposits.md)
 * [Reputation](design/reputation.md)
 * [Decision: member status flags](design/member-status.md)
 * [Contract upgrades and admin transfer](design/upgrades.md)

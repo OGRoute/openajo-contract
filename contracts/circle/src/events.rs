@@ -26,6 +26,12 @@ pub struct CircleJoin {
     pub member: Address,
 }
 
+#[contractevent(topics = ["circle", "leave"], data_format = "vec")]
+pub struct CircleLeave {
+    pub id: u32,
+    pub member: Address,
+}
+
 #[contractevent(topics = ["circle", "remove"], data_format = "vec")]
 pub struct CircleRemove {
     pub id: u32,
@@ -47,6 +53,47 @@ pub struct CircleCreatorTransferred {
     pub id: u32,
     pub from: Address,
     pub to: Address,
+}
+
+#[contractevent(topics = ["circle", "received"], data_format = "vec")]
+pub struct CircleReceived {
+    pub id: u32,
+    pub token: Address,
+    pub from: Address,
+    pub member: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "anchor_set"], data_format = "vec")]
+pub struct CircleAnchorSet {
+    pub anchor: Address,
+    pub allowed: bool,
+}
+
+#[contractevent(topics = ["circle", "anchor_open"], data_format = "vec")]
+pub struct CircleAnchorOpen {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
+    pub expires_at: u64,
+}
+
+#[contractevent(topics = ["circle", "anchor_conf"], data_format = "vec")]
+pub struct CircleAnchorConfirmed {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "anchor_exp"], data_format = "vec")]
+pub struct CircleAnchorExpired {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
 }
 
 #[contractevent(topics = ["circle", "start"], data_format = "single-value")]
@@ -238,6 +285,16 @@ pub fn join(env: &Env, id: u32, member: &Address) {
     .publish(env);
 }
 
+/// Emitted when a member leaves an `Open` circle and takes the deposit back.
+/// A sole creator leaving cancels the circle instead, which emits `cancel`.
+pub fn leave(env: &Env, id: u32, member: &Address) {
+    CircleLeave {
+        id,
+        member: member.clone(),
+    }
+    .publish(env);
+}
+
 /// Emitted when the creator removes a member from an `Open` circle.
 pub fn remove(env: &Env, id: u32, member: &Address) {
     CircleRemove {
@@ -305,6 +362,28 @@ pub fn contrib_for(env: &Env, id: u32, payer: &Address, member: &Address, cycle:
         payer: payer.clone(),
         member: member.clone(),
         cycle,
+    }
+    .publish(env);
+}
+
+/// Emitted by `receive_transfer` (#342) once an incoming transfer has been
+/// matched to a circle and credited. The plain `contrib` event is emitted too,
+/// so existing consumers are unaffected; this one adds the token and amount the
+/// transfer carried.
+pub fn received(
+    env: &Env,
+    id: u32,
+    token: &Address,
+    from: &Address,
+    member: &Address,
+    amount: i128,
+) {
+    CircleReceived {
+        id,
+        token: token.clone(),
+        from: from.clone(),
+        member: member.clone(),
+        amount,
     }
     .publish(env);
 }
@@ -423,6 +502,71 @@ pub fn keeper_reward(env: &Env, id: u32, keeper: &Address, amount: i128) {
 
 pub fn order_set(env: &Env, id: u32) {
     CircleOrderSet { id }.publish(env);
+}
+
+/// Emitted when the admin allows or removes an anchor (#341).
+pub fn anchor_set(env: &Env, anchor: &Address, allowed: bool) {
+    CircleAnchorSet {
+        anchor: anchor.clone(),
+        allowed,
+    }
+    .publish(env);
+}
+
+/// Emitted when an anchor opens a pending deposit for a member (#341).
+pub fn anchor_open(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+    expires_at: u64,
+) {
+    CircleAnchorOpen {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+        expires_at,
+    }
+    .publish(env);
+}
+
+/// Emitted when an anchor confirms a deposit and the member is credited (#341).
+/// The usual `contrib` and `contrib_for` events are emitted too.
+pub fn anchor_confirmed(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+    amount: i128,
+) {
+    CircleAnchorConfirmed {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+        amount,
+    }
+    .publish(env);
+}
+
+/// Emitted when a pending anchor deposit is expired after its timeout (#341).
+pub fn anchor_expired(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+) {
+    CircleAnchorExpired {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+    }
+    .publish(env);
 }
 
 /// Emitted when the admin adds (`allowed = true`) or removes
