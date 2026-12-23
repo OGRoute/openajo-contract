@@ -30,8 +30,12 @@ jobs:
       # Raised again for the #217/#218/#223/#224 features (creation fee,
       # keeper cap, force-skip): circle 42670. Each budget leaves roughly
       # 15 % headroom so a real regression still fails the step.
-      CIRCLE_WASM_BUDGET: "49152"
-      REPUTATION_WASM_BUDGET: "11776"
+      # Raised again for the #38-#41 features (invite allow-list,
+      # max_defaults gate, contribute_for, prepay): circle 57174.
+      CIRCLE_WASM_BUDGET: "65536"
+      # Weighted outcomes and token staking (#351, #352) measured 16162
+      # bytes with stellar contract build. Keep about 15% headroom.
+      REPUTATION_WASM_BUDGET: "18688"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -73,6 +77,21 @@ jobs:
         run: |
           test -f target/wasm32v1-none/release/reputation.wasm
           test -f target/wasm32v1-none/release/circle.wasm
+
+      - name: Enforce max wasm size (${{ env.MAX_WASM_BYTES }} bytes per contract)
+        run: |
+          status=0
+          for name in circle reputation; do
+            wasm="target/wasm32v1-none/release/${name}.wasm"
+            size=$(wc -c < "$wasm")
+            if [ "$size" -gt "$MAX_WASM_BYTES" ]; then
+              echo "::error file=${wasm}::$(basename "$wasm") is ${size} bytes, over the ${MAX_WASM_BYTES}-byte ceiling"
+              status=1
+            else
+              echo "$(basename "$wasm"): ${size} bytes (ceiling ${MAX_WASM_BYTES})"
+            fi
+          done
+          exit "$status"
 
       - name: Wasm size budget
         run: |

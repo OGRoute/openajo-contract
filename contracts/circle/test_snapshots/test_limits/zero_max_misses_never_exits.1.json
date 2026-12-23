@@ -166,6 +166,18 @@
                     },
                     {
                       "key": {
+                        "symbol": "join_deadline"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
+                        "symbol": "max_defaults"
+                      },
+                      "val": "void"
+                    },
+                    {
+                      "key": {
                         "symbol": "max_misses"
                       },
                       "val": {
@@ -804,11 +816,23 @@
                   },
                   {
                     "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "max_defaults"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -971,6 +995,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -1035,6 +1067,14 @@
                   {
                     "key": {
                       "symbol": "misses"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "prepaid_cycles"
                     },
                     "val": {
                       "u32": 0
@@ -1109,6 +1149,14 @@
                     },
                     "val": {
                       "u32": 2
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
                     }
                   },
                   {

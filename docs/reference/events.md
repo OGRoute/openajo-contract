@@ -13,6 +13,19 @@ two repositories.
 
 Every event uses a two-symbol topic: a namespace and a name.
 
+## How they are defined
+
+Each event is a `#[contractevent]` struct in the contract's `events.rs` with both
+topics fixed (`topics = ["circle", "join"]`) and `data_format` set to `vec` (the
+fields, in declaration order) or `single-value` (the one field on its own). This
+reproduces, byte for byte, what the deprecated `Events::publish` emitted, so the
+migration (#12) is not a breaking change: no redeploy, indexer change or
+`openajo-app` release is needed. `test_events.rs` in each contract pins the
+topics and data of every event.
+
+Do not use `data_format = "map"` (the macro's default) or reorder fields: either
+changes the wire format.
+
 ## `circle` events
 
 Topic namespace: `circle`.
@@ -25,13 +38,20 @@ Topic namespace: `circle`.
 | `remove` | `(id: u32, member: Address)` | The creator removes a member from an open circle |
 | `start` | `id: u32` | The circle activates (fills to `size`) |
 | `circle_activated` | `(id: u32, started_at: u64, member_count: u32)` | The circle transitions `Open` → `Active` when the last member joins (#233); `started_at` is the effective start (`max(join timestamp, start_at)`) and `member_count` equals the circle's `size`. Emitted alongside `start`, which is retained for existing consumers |
-| `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes |
+| `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes (also emitted for the credited member of a `contribute_for`) |
+| `invite` | `(id: u32, creator: Address, member: Address)` | The creator invites an address to an invite-only circle (#38) |
+| `contrib_for` | `(id: u32, payer: Address, member: Address, cycle: u32)` | A sponsor paid a member's contribution via `contribute_for` (#40) |
+| `prepaid` | `(id: u32, member: Address, cycles: u32, amount: i128)` | A member prepaid contributions for `cycles` cycles, escrowing `amount` (#41) |
+| `prepaid_refunded` | `(id: u32, member: Address, amount: i128)` | Unused prepaid cycles were refunded because the circle completed early (#41) |
 | `slash` | `(id: u32, member: Address, amount: i128)` | A deposit is slashed to cover a miss |
 | `default` | `(id: u32, member: Address)` | A member's bond ran short and they defaulted |
 | `exited` | `(id: u32, member: Address, refund: i128)` | `settle_cycle` exited a member who reached the circle's `max_misses`, returning `refund` of their deposit |
-| `payout` | `(id: u32, recipient: Address, amount: i128, cycle: u32)` | The pot is paid out |
+| `payout` | `(id: u32, recipient: Address, amount: i128, cycle: u32, fee: i128)` | The pot is paid out |
 | `complete` | `id: u32` | The circle completes |
 | `cancel` | `id: u32` | An open circle is cancelled |
+| `expire` | `id: u32` | An unfilled circle is expired after its join deadline; the cancel events follow (#35) |
+| `creator` | `(id: u32, from: Address, to: Address)` | The creator role of an open circle is transferred (#36) |
+| `paused` | `paused: bool` | The admin pauses or unpauses new funds (#34) |
 
 Note that `start`, `complete`, and `cancel` publish a bare `u32`, not a tuple —
 they carry only the circle id. The others publish tuples.

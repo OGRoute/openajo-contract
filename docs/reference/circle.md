@@ -19,6 +19,18 @@ that contract, so storing a zero address would only fail mid-settlement.
 Deploy wiring calls this immediately after deployment — see
 [Deploy to testnet](../building/deploy.md).
 
+### `set_paused(paused: bool)` and `is_paused() -> bool` (#34)
+
+Admin-only emergency stop for new funds. While paused, `create_circle*`,
+`join`, `join_circle`, `contribute`, `contribute_for` and
+`prepay_contribution` revert with `Paused`. `leave`, `remove_member`,
+`cancel`, `expire`, `settle_cycle` and `settle_if_due` are never blocked, so
+members can always get out and due cycles still settle. Emits `paused`.
+
+> ⚠️ **A pause does not stop the clock.** A cycle whose deadline (plus grace)
+> passes while paused settles as usual, and members who could not contribute are
+> slashed. Unpause before the affected deadlines, or tell members what to expect.
+
 ## Creating and joining
 
 ### `create_circle(creator, params: CircleParams) -> u32`
@@ -35,7 +47,7 @@ members cannot be slashed until the ledger timestamp is strictly later than
 Members may contribute during the grace period until settlement occurs.
 
 `CircleParams` is a struct of `token`, `contribution`, `deposit`, `size`,
-`period_secs`, `max_misses`, `min_score`, `name`, `description` and
+`period_secs`, `max_misses`, `min_score`, `max_defaults`, `name`, `description` and
 `invite_only`, so new circle settings can be added without growing the argument
 list; `create_circle_with_params(creator, params)` takes it. Requires `creator`
 auth. Reverts `BadParams` unless:
@@ -48,6 +60,8 @@ auth. Reverts `BadParams` unless:
 | `period_secs` | `>= MIN_PERIOD_SECS` (`3600`, one hour) |
 | `grace_secs` | Any `u64` value for `create_circle_with_grace`; `0` for `create_circle` |
 | `max_misses` | Any `u32`; `0` (no limit) except through `create_circle_with_params` |
+| `min_score` | `None` = no reputation-score gate; otherwise the joiner's `reputation.get_score` must be at least this |
+| `max_defaults` | `None` = no defaults gate; otherwise the joiner's recorded defaults must not exceed this (`Some(0)` refuses any prior default), checked via `reputation.get_reputation` at join |
 | `name` | UTF-8 bytes, at most 64 bytes |
 | `description` | Optional UTF-8 bytes, at most 256 bytes |
 | `invite_only` | `true` requires the creator to set an invite hash before other members join |
@@ -56,9 +70,14 @@ auth. Reverts `BadParams` unless:
 The older `create_circle` and `create_circle_with_grace` entry points use an
 empty name, no description and `invite_only = false`.
 
-When `invite_only` is true, the creator must set an invite-code hash before
-anyone else can join. The code itself is the 32-byte value whose SHA-256 hash
-is stored on-chain.
+When `invite_only` is true, joining requires one of two creator-controlled
+credentials (#38): a per-address invitation from `invite` (see below), or an
+invite code whose SHA-256 hash the creator set with `set_invite_code` (the
+code itself is the 32-byte value whose hash is stored on-chain). Either one
+authorises the join. If neither does, the join reverts `Unauthorized` when a
+code hash is set, or `NotInvited` when the creator relies on the allow-list
+alone. An address the creator invites needs no code, even if a code hash is
+also set.
 
 `MAX_CIRCLE_SIZE` exists because `settle_cycle` walks every member several
 times, so its cost grows with the circle; the cap keeps one settlement inside
@@ -79,7 +98,26 @@ auth. **Activates the circle automatically** when it reaches `size`, emitting a
 `circle`/`circle_activated` event with `(circle_id, started_at, member_count)`
 (#233) alongside the legacy bare-id `circle`/`start` event.
 
-Reverts: `NotFound`, `BadStatus` (not `Open`), `AlreadyMember`, `CircleFull`.
+Reverts: `NotFound`, `BadStatus` (not `Open`), `AlreadyMember`, `CircleFull`,
+`NotInvited`/`Unauthorized` (invite-only circle, see above), `TooManyDefaults`
+(`max_defaults` gate, #39), `ScoreTooLow` (`min_score` gate), `Paused` (#34),
+`JoinClosed` (the circle's `join_deadline` has passed, #35).
+
+### `invite(circle_id, creator, member)`
+
+Creator only, while `Open` and `invite_only`: adds `member` to the
+creator-managed allow-list (`DataKey::Invited(circle_id, member)`), so they
+may `join` with no invite code. The invitation is single-use — joining
+consumes it — and inviting an address that has not joined yet is idempotent.
+Emits `circle`/`invite` with `(circle_id, creator, member)`. Requires
+`creator` auth.
+
+Reverts: `NotCreator`, `BadStatus` (not `Open`, or not `invite_only`),
+`AlreadyMember`.
+
+### `is_invited(circle_id, member) -> bool`
+
+Whether `member` currently holds an unused invitation to the circle.
 
 ### `join_circle(circle_id, member, invite_code: Option<BytesN<32>>)`
 
@@ -102,10 +140,33 @@ while it is Open. Requires `creator` auth.
 
 ### `leave(circle_id, member)`
 
-A non-creator member leaves an `Open` circle and is refunded in full. Requires
-`member` auth.
+A member leaves an `Open` circle and is refunded in full. Requires `member`
+auth. The creator may leave only when they are the sole member, which cancels
+the circle exactly as `cancel` does (#37).
 
-Reverts: `NotMember`, `IsCreator` (the creator cancels instead), `BadStatus`.
+Reverts: `NotMember`, `IsCreator` (a creator with other members must `cancel`
+or `transfer_creator` first), `BadStatus`.
+
+### `transfer_creator(circle_id, creator, new_creator)` (#36)
+
+Hands the creator role of an `Open` circle to another member. Requires auth from
+**both** addresses. Join order, and so payout order, does not change; the old
+creator becomes an ordinary member and may `leave`. The circle moves from the old
+creator's open-circle count to the new one's. Emits `creator`.
+
+Reverts: `NotCreator`, `BadStatus`, `NotMember`, `BadParams` (already the
+creator), `OpenCircleCapExceeded` (the new creator is at the cap).
+
+### `expire(circle_id)` (#35)
+
+Set `CircleParams.join_deadline` (a future ledger timestamp) to bound how long a
+circle waits to fill. Joins are accepted up to and including that second. After
+it, **anyone** may call `expire`, which refunds every member's deposit and marks
+the circle `Cancelled`, so deposits are not stranded by an absent creator. Emits
+`expire` followed by the usual cancel events.
+
+Reverts: `NotFound`, `BadStatus` (not `Open`, or no deadline), `NotDue` (the
+deadline has not passed).
 
 ### `remove_member(circle_id, creator, member)`
 
@@ -136,6 +197,38 @@ Pays this cycle's `contribution` into escrow. Requires `member` auth.
 
 Reverts: `BadStatus` (not `Active`), `NotMember`, `Defaulted`, `Exited`,
 `AlreadyPaid`.
+
+### `contribute_for(circle_id, payer, member)`
+
+Sponsor payment (#40): `payer` authorises and funds this cycle's
+`contribution` transfer; `member` — who need not sign — is marked paid.
+All of `contribute`'s member checks apply to `member`, so a defaulted or
+exited member is still rejected and an already-paid member reverts
+`AlreadyPaid`. Emits the usual `contrib` event for `member` plus a
+`contrib_for` event with `(circle_id, payer, member, cycle)` naming both
+addresses. Auto-settle triggers exactly as in `contribute`, with `payer`
+as keeper. Requires `payer` auth only.
+
+### `prepay_contribution(circle_id, member, cycles)` (#41)
+
+Escrows contributions for several cycles at once. `cycles` counts from the
+earliest unpaid cycle: the current cycle if unpaid (marked paid
+immediately), otherwise the next cycle. The rest are stored in
+`MemberState::prepaid_cycles` and applied automatically — the member counts
+as paid, no action needed — when each of those cycles becomes current, in
+`settle_cycle`/`force_skip_cycle` advancement. Prepaid balances are bounded
+by the cycles the circle has left (`size - current_cycle`, counting any
+balance already held) and by `cycles >= 1`; violations revert `BadParams`.
+If the circle completes before every prepaid cycle is consumed (defaults
+can shorten the rotation), the unconsumed balance is refunded to the member
+at completion (`prepaid_refunded` event), so prepayment never strands
+funds. Emits `circle`/`prepaid` with `(circle_id, member, cycles, amount)`.
+Requires `member` auth.
+
+### `get_prepaid_cycles(circle_id, member) -> u32`
+
+How many future cycles after the current one `member` has already funded.
+Reverts `NotMember` for non-members.
 
 ### `settle_cycle(circle_id)`
 
@@ -224,7 +317,8 @@ indexer.
 | --- | --- |
 | `get_circle(circle_id) -> Circle` | Full circle record. Reverts `NotFound`. |
 | `get_members(circle_id) -> Vec<Address>` | Members in join order, or shuffle order after randomized activation. |
-| `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`, `misses`, `exited`. |
+| `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`, `misses`, `exited`, `prepaid_cycles`. |
+| `get_prepaid_cycles(circle_id, member) -> u32` | Future cycles already funded by `prepay_contribution` (#41). |
 | `get_deposit_remaining(circle_id, member) -> i128` | The member's remaining escrowed deposit (their `deposit_remaining`); `0` for an unknown circle or member. Read-only — does not extend TTL (#235). |
 | `get_circles(start, limit) -> Vec<(u32, Circle)>` | One page of circles by id. Ids are dense (`0 .. total_circles-1`) and cancelled circles stay in the page with status `Cancelled`, so pages are full (`min(limit, 50)`) until the id range ends — a short page means exhausted, never sparse (#236). |
 | `get_circles_paged(start, limit) -> (Vec<(u32, Circle)>, bool)` | As `get_circles`, plus `has_more`: whether more circle ids exist beyond the returned page (#236). |
@@ -262,6 +356,7 @@ struct MemberState {
     defaulted: bool,
     misses: u32,           // cycles missed at settlement
     exited: bool,          // exited after reaching the circle's max_misses
+    prepaid_cycles: u32,   // future cycles already funded via prepay_contribution (#41)
 }
 ```
 

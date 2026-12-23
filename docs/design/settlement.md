@@ -30,6 +30,9 @@ For each active (non-defaulted) member:
 
 * **Paid this cycle** → their escrowed contribution joins the pot, and they are
   remembered as a payer.
+* **Prepaid this cycle** (#41) → a prepaid cycle applied when the cycle became
+  current counts exactly like paid above; if a prepaid balance somehow reaches
+  settlement unapplied, settlement consumes one instead of slashing.
 * **Did not pay** → the contract slashes `min(deposit_remaining, contribution)`
   into the pot, emits `slash`, and if the slash fell short of the contribution,
   marks them `defaulted`, emits `default`, and reports the default to
@@ -62,9 +65,13 @@ members joined, skipping anyone who has already been paid or has defaulted.
 ### 3. Advance or complete
 
 If any active member still has not received, the cycle counter increments and the
-circle stays `Active`. If every non-defaulted member has now received, the circle
+circle stays `Active` — and each member's prepaid balance (#41) is applied to the
+new current cycle, so prepaid members are already marked paid when it opens.
+If every non-defaulted member has now received, the circle
 **completes**: each non-defaulted member's remaining deposit is refunded, a
-completion is reported to `reputation` for each, and a `complete` event fires.
+completion is reported to `reputation` for each, any unconsumed prepaid balance
+is refunded to its member (a shortened rotation may never reach the prepaid
+cycles), and a `complete` event fires.
 
 ## The no-recipient edge case
 

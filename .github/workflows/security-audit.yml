@@ -1,0 +1,41 @@
+name: Security audit
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: cargo-audit
+    runs-on: ubuntu-latest
+    env:
+      CARGO_AUDIT_VERSION: "0.22.2"
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION"
+
+      # cargo-audit exits non-zero when it finds something; an empty or
+      # unparsable report still fails the next step.
+      - name: Audit Cargo.lock
+        run: cargo audit --json > "$RUNNER_TEMP/audit.json" || true
+
+      - name: Open issues for new advisories
+        run: |
+          gh label create security-advisory --color b60205 \
+            --description "RustSec advisory found by the daily audit" 2>/dev/null || true
+          python3 scripts/ci/advisories.py "$RUNNER_TEMP/audit.json"

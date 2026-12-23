@@ -619,11 +619,23 @@
                   },
                   {
                     "key": {
+                      "symbol": "join_deadline"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
                       "symbol": "keeper_reward_bps"
                     },
                     "val": {
                       "u32": 0
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "max_defaults"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {
@@ -786,6 +798,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -857,6 +877,14 @@
                   },
                   {
                     "key": {
+                      "symbol": "prepaid_cycles"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "received"
                     },
                     "val": {
@@ -921,6 +949,14 @@
                   {
                     "key": {
                       "symbol": "misses"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "prepaid_cycles"
                     },
                     "val": {
                       "u32": 0
@@ -1029,7 +1065,7 @@
                   }
                 ]
               },
-              "durability": "temporary",
+              "durability": "persistent",
               "val": {
                 "bool": true
               }
@@ -1037,7 +1073,7 @@
           },
           "ext": "v0"
         },
-        "live_until": 15
+        "live_until": 519120
       },
       {
         "entry": {

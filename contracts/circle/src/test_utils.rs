@@ -71,9 +71,11 @@ pub(crate) fn params(env: &Env, token: &Address, size: u32) -> CircleParams {
         period_secs: PERIOD,
         max_misses: 0,
         min_score: None,
+        max_defaults: None,
         name: Bytes::new(env),
         description: None,
         invite_only: false,
+        join_deadline: None,
     }
 }
 

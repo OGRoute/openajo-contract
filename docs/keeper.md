@@ -56,7 +56,7 @@ loop looks like this:
    `cycle_deadline(id) + get_circle(id).grace_secs`. If `now` is strictly
    greater, the cycle is due.
 4. **Detect early due (optional).** There is no on-chain "paid count" view: paid
-   state is temporary storage keyed by `(circle_id, cycle, member)` and is not
+   state is persistent storage keyed by `(circle_id, cycle, member)` and is not
    exposed. Two workable approaches:
    * Fold `contrib` events for the circle and count distinct payers for the
      current cycle; when that equals the number of active members, settle.

@@ -15,6 +15,10 @@ pub enum DataKey {
     Rep(Address),
     /// Member reputation with timestamps (v2). Persistent storage.
     RepV2(Address),
+    Decay,
+    Weighted(Address),
+    StakeConfig,
+    Stake(Address),
 }
 
 /// Legacy record shape, kept for in-place migration when `get_reputation` reads
