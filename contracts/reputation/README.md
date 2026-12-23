@@ -84,6 +84,16 @@ lets third-party contracts check the signature and expiry. The corresponding
 private key must remain off-chain because a Soroban contract cannot generate
 Ed25519 signatures itself. Signatures cover the payload's XDR serialization.
 
+### Reputation tiers
+
+The default tiers are Bronze below 7,000 score basis points, Silver from 7,000,
+and Gold from 9,000. The admin can set Silver and Gold thresholds with
+`set_tier_thresholds(silver, gold)`; thresholds must be strictly increasing and
+Gold cannot exceed 10,000. `get_tier(member)` returns the current tier.
+Score-changing operations emit a `tier` event when a member's tier changes.
+After changing thresholds, anyone can call `refresh_tier(member)` to persist
+and emit any newly caused change.
+
 ### Views
 
 Anyone can call these.
@@ -128,6 +138,8 @@ changing one is a breaking change.
 | `complete` | `(member, context)` | A completed circle is recorded |
 | `default` | `(member, context)` | A default is recorded |
 | `correct` | `(member, before, after, reason_hash)` | The admin corrects a record |
+| `tiers` | `(silver, gold)` | The admin changes tier thresholds |
+| `tier` | `(member, previous, current, score)` | A member's tier changes |
 
 ## Known limitations
 

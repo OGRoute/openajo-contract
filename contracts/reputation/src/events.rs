@@ -6,7 +6,7 @@
 //! `single-value` data format, so field order is the wire order. See
 //! `docs/reference/events.md`; `test_events.rs` pins every shape.
 
-use crate::types::Reputation;
+use crate::types::{Reputation, ReputationTier};
 use soroban_sdk::{contractevent, Address, Bytes, Env};
 
 #[contractevent(topics = ["rep", "init"], data_format = "single-value")]
@@ -43,6 +43,20 @@ pub struct RepCorrection {
     pub before: Reputation,
     pub after: Reputation,
     pub reason_hash: Bytes,
+}
+
+#[contractevent(topics = ["rep", "tier"], data_format = "vec")]
+pub struct RepTierChanged {
+    pub member: Address,
+    pub previous: ReputationTier,
+    pub current: ReputationTier,
+    pub score: u32,
+}
+
+#[contractevent(topics = ["rep", "tiers"], data_format = "vec")]
+pub struct RepTierThresholdsSet {
+    pub silver: u32,
+    pub gold: u32,
 }
 
 /// Emitted once when the contract is initialized, so monitors can see which
@@ -104,4 +118,24 @@ pub fn correction(
         reason_hash: reason_hash.clone(),
     }
     .publish(env);
+}
+
+pub fn tier_changed(
+    env: &Env,
+    member: &Address,
+    previous: &ReputationTier,
+    current: &ReputationTier,
+    score: u32,
+) {
+    RepTierChanged {
+        member: member.clone(),
+        previous: previous.clone(),
+        current: current.clone(),
+        score,
+    }
+    .publish(env);
+}
+
+pub fn tier_thresholds_set(env: &Env, silver: u32, gold: u32) {
+    RepTierThresholdsSet { silver, gold }.publish(env);
 }

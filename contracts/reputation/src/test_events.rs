@@ -4,7 +4,11 @@
 
 extern crate std;
 
-use crate::{events, types::Reputation, ReputationContract};
+use crate::{
+    events,
+    types::{Reputation, ReputationTier},
+    ReputationContract,
+};
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Events as _},
@@ -67,4 +71,27 @@ fn every_reputation_event_keeps_its_topics_and_data() {
         (a.clone(), before.clone(), after.clone(), reason.clone()),
         || events::correction(e, &a, &before, &after, &reason),
     );
+    check(
+        e,
+        &id,
+        "tier",
+        (
+            a.clone(),
+            ReputationTier::Bronze,
+            ReputationTier::Silver,
+            7_000u32,
+        ),
+        || {
+            events::tier_changed(
+                e,
+                &a,
+                &ReputationTier::Bronze,
+                &ReputationTier::Silver,
+                7_000,
+            )
+        },
+    );
+    check(e, &id, "tiers", (7_000u32, 9_000u32), || {
+        events::tier_thresholds_set(e, 7_000, 9_000)
+    });
 }

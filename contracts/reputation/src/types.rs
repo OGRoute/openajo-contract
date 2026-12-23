@@ -23,6 +23,10 @@ pub enum DataKey {
     AttestorKey,
     /// Attestation lifetime in seconds. Absent = one day.
     AttestationTtl,
+    /// Configurable score thresholds for Silver and Gold tiers.
+    TierThresholds,
+    /// Last tier observed for a member, used to publish tier-change events.
+    MemberTier(Address),
 }
 
 /// Legacy record shape, kept for in-place migration when `get_reputation` reads
@@ -61,6 +65,21 @@ pub struct AttestationPayload {
 pub struct ReputationAttestation {
     pub payload: AttestationPayload,
     pub signature: soroban_sdk::BytesN<64>,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReputationTier {
+    Bronze,
+    Silver,
+    Gold,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TierThresholds {
+    pub silver: u32,
+    pub gold: u32,
 }
 
 impl From<ReputationV1> for Reputation {

@@ -22,7 +22,10 @@ use soroban_sdk::{
     String, Vec,
 };
 use ttl_helpers::{extend_instance, extend_persistent, extend_persistent_long};
-use types::{AttestationPayload, DataKey, Reputation, ReputationAttestation, ReputationV1};
+use types::{
+    AttestationPayload, DataKey, Reputation, ReputationAttestation, ReputationTier, ReputationV1,
+    TierThresholds,
+};
 
 /// Maximum number of members accepted by `get_reputations`.
 const MAX_BATCH: u32 = 50;
@@ -34,6 +37,8 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// `BPS_DENOMINATOR` widened once for the `u64` weight arithmetic.
 const BPS: u64 = BPS_DENOMINATOR as u64;
 const DEFAULT_ATTESTATION_TTL_SECS: u64 = 86_400;
+const DEFAULT_SILVER_THRESHOLD: u32 = 7_000;
+const DEFAULT_GOLD_THRESHOLD: u32 = 9_000;
 
 #[contract]
 pub struct ReputationContract;
@@ -45,9 +50,47 @@ impl ReputationContract {
         if env.storage().instance().has(&DataKey::Admin) {
             panic_with_error!(&env, Error::AlreadyInitialized);
         }
+
         env.storage().instance().set(&DataKey::Admin, &admin);
         extend_instance(&env);
         events::init(&env, &admin);
+    }
+
+    fn tier_thresholds(env: &Env) -> TierThresholds {
+        env.storage()
+            .instance()
+            .get(&DataKey::TierThresholds)
+            .unwrap_or(TierThresholds {
+                silver: DEFAULT_SILVER_THRESHOLD,
+                gold: DEFAULT_GOLD_THRESHOLD,
+            })
+    }
+
+    fn tier_for_score(thresholds: TierThresholds, score: u32) -> ReputationTier {
+        if score >= thresholds.gold {
+            ReputationTier::Gold
+        } else if score >= thresholds.silver {
+            ReputationTier::Silver
+        } else {
+            ReputationTier::Bronze
+        }
+    }
+
+    fn refresh_tier_for_member(env: &Env, member: &Address) -> ReputationTier {
+        let score = Self::score(env.clone(), member.clone());
+        let current = Self::tier_for_score(Self::tier_thresholds(env), score);
+        let key = DataKey::MemberTier(member.clone());
+        let previous = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or(ReputationTier::Bronze);
+        if previous != current {
+            events::tier_changed(env, member, &previous, &current, score);
+        }
+        env.storage().persistent().set(&key, &current);
+        Self::extend_record(env, &key);
+        current
     }
 
     /// Admin only: allow or revoke a contract address as an outcome reporter.
@@ -188,6 +231,7 @@ impl ReputationContract {
         rep.completed += 1;
         rep.last_completed_at = Some(env.ledger().timestamp());
         Self::write_rep(&env, &member, &rep);
+        Self::refresh_tier_for_member(&env, &member);
         events::completion(&env, &member, context);
     }
 
@@ -201,6 +245,7 @@ impl ReputationContract {
         rep.last_defaulted_at = Some(env.ledger().timestamp());
         Self::write_rep(&env, &member, &rep);
         Self::slash(&env, &member);
+        Self::refresh_tier_for_member(&env, &member);
         events::defaulted(&env, &member, context);
     }
 
@@ -227,6 +272,7 @@ impl ReputationContract {
             .persistent()
             .remove(&DataKey::Weighted(member.clone()));
         Self::write_rep(&env, &member, &after);
+        Self::refresh_tier_for_member(&env, &member);
         events::correction(&env, &member, &before, &after, &reason_hash);
     }
 
@@ -247,6 +293,35 @@ impl ReputationContract {
             .instance()
             .get(&DataKey::Decay)
             .unwrap_or(BPS_DENOMINATOR)
+    }
+
+    /// Admin only: configure the minimum scores for Silver and Gold.
+    pub fn set_tier_thresholds(env: Env, silver: u32, gold: u32) {
+        Self::get_admin(env.clone()).require_auth();
+        if silver >= gold || gold > BPS_DENOMINATOR {
+            panic_with_error!(&env, Error::InvalidTierThresholds);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::TierThresholds, &TierThresholds { silver, gold });
+        extend_instance(&env);
+        events::tier_thresholds_set(&env, silver, gold);
+    }
+
+    /// Anyone: the current score thresholds, defaulting to 7,000/9,000 bps.
+    pub fn get_tier_thresholds(env: Env) -> TierThresholds {
+        Self::tier_thresholds(&env)
+    }
+
+    /// Anyone: the member's current reputation tier.
+    pub fn get_tier(env: Env, member: Address) -> ReputationTier {
+        Self::tier_for_score(Self::tier_thresholds(&env), Self::score(env, member))
+    }
+
+    /// Anyone: persist a tier change caused by a threshold update and emit its
+    /// event. Score-changing contract calls also refresh tiers automatically.
+    pub fn refresh_tier(env: Env, member: Address) -> ReputationTier {
+        Self::refresh_tier_for_member(&env, &member)
     }
 
     fn weights(env: &Env, member: &Address, rep: &Reputation) -> (u64, u64) {
@@ -382,6 +457,7 @@ impl ReputationContract {
             env.ledger().timestamp().saturating_add(604_800),
         );
         token::Client::new(&env, &asset).transfer(&member, env.current_contract_address(), &amount);
+        Self::refresh_tier_for_member(&env, &member);
     }
 
     /// Member only: withdraw up to the remaining balance after the lock.
@@ -401,6 +477,7 @@ impl ReputationContract {
             &member,
             &amount,
         );
+        Self::refresh_tier_for_member(&env, &member);
     }
 
     fn slash(env: &Env, member: &Address) {
@@ -544,6 +621,9 @@ mod test;
 
 #[cfg(test)]
 mod test_attestation;
+
+#[cfg(test)]
+mod test_tiers;
 
 #[cfg(test)]
 mod test_events;

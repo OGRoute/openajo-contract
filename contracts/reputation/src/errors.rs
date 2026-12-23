@@ -25,4 +25,5 @@ pub enum Error {
     AttestationExpired = 13,
     AttestorKeyNotSet = 14,
     InvalidAttestationTtl = 15,
+    InvalidTierThresholds = 16,
 }
