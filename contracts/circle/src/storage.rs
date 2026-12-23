@@ -4,7 +4,9 @@ use soroban_sdk::{contracttype, panic_with_error, Address, Env, Vec};
 use ttl_helpers::{extend_persistent, TTL_EXTEND};
 
 use crate::errors::Error;
-use crate::types::{Circle, EarlyBonus, GlobalConfig, MemberState, PenaltyEscalation};
+use crate::types::{
+    Circle, CircleTemplate, EarlyBonus, GlobalConfig, MemberState, PenaltyEscalation,
+};
 
 #[contracttype]
 #[derive(Clone)]
@@ -53,6 +55,10 @@ pub enum DataKey {
     EarlyBonus(u32),
     /// Available early bonus pool by token — persistent storage.
     BonusPool(Address),
+    /// Number of templates ever created — instance storage.
+    TemplateCount,
+    /// Circle template by id — persistent storage.
+    Template(u32),
 }
 
 /// Read the global config from instance storage.
@@ -262,4 +268,29 @@ pub fn write_bonus_pool(env: &Env, token: &Address, amount: i128) {
         env.storage().persistent().set(&key, &amount);
         extend_persistent(env, &key);
     }
+}
+
+/// Read a template or raise `NotFound`.
+pub fn read_template(env: &Env, id: u32) -> CircleTemplate {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Template(id))
+        .unwrap_or_else(|| panic_with_error!(env, Error::NotFound))
+}
+
+/// Whether a template entry exists.
+pub fn has_template(env: &Env, id: u32) -> bool {
+    env.storage().persistent().has(&DataKey::Template(id))
+}
+
+/// Write a template and extend its TTL.
+pub fn write_template(env: &Env, id: u32, template: &CircleTemplate) {
+    let key = DataKey::Template(id);
+    env.storage().persistent().set(&key, template);
+    extend_persistent(env, &key);
+}
+
+/// Delete a template entry.
+pub fn remove_template(env: &Env, id: u32) {
+    env.storage().persistent().remove(&DataKey::Template(id));
 }

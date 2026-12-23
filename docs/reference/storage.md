@@ -19,6 +19,8 @@ enum DataKey {
     BonusPool(Address),       // persistent — available early bonus funds per token (#359)
     PenaltyEscalation(u32),      // persistent — repeat-miss slash schedule (#358)
     DefaultStreak(u32, Address), // persistent — consecutive missed contributions (#358)
+    TemplateCount,                 // instance — number of templates ever created (#360)
+    Template(u32),                 // persistent — named circle parameter set (#360)
     Paused,                     // instance — bool, admin has paused new funds (#34)
 }
 ```

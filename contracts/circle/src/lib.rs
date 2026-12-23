@@ -89,8 +89,8 @@ use soroban_sdk::{
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
 use types::{
-    Circle, CircleParams, CircleStatus, EarlyBonus, GlobalConfig, MemberState, PayoutSchedule,
-    PenaltyEscalation, ReputationRecord,
+    Circle, CircleParams, CircleStatus, CircleTemplate, EarlyBonus, GlobalConfig, MemberState,
+    PayoutSchedule, PenaltyEscalation, ReputationRecord,
 };
 
 /// Maximum number of circles returned by `get_circles` per call.
@@ -288,6 +288,84 @@ impl CircleContract {
     /// View the available early-bonus pool balance for a token.
     pub fn get_bonus_pool(env: Env, token: Address) -> i128 {
         storage::read_bonus_pool(&env, &token)
+    }
+
+    /// Admin only: store a named reusable set of circle parameters.
+    pub fn create_template(env: Env, name: Bytes, params: CircleParams) -> u32 {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        validate_circle_template(&env, &name, &params);
+        let id: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TemplateCount)
+            .unwrap_or(0);
+        let next_id = id
+            .checked_add(1)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::BadParams));
+        storage::write_template(&env, id, &CircleTemplate { name, params });
+        env.storage()
+            .instance()
+            .set(&DataKey::TemplateCount, &next_id);
+        extend_instance(&env);
+        id
+    }
+
+    /// Admin only: replace a template's name and circle parameters.
+    pub fn update_template(env: Env, template_id: u32, name: Bytes, params: CircleParams) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        if !storage::has_template(&env, template_id) {
+            panic_with_error!(&env, Error::NotFound);
+        }
+        validate_circle_template(&env, &name, &params);
+        storage::write_template(&env, template_id, &CircleTemplate { name, params });
+    }
+
+    /// Admin only: delete a stored template. Circle ids are never reused.
+    pub fn delete_template(env: Env, template_id: u32) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        if !storage::has_template(&env, template_id) {
+            panic_with_error!(&env, Error::NotFound);
+        }
+        storage::remove_template(&env, template_id);
+    }
+
+    /// Read one template, or raise `NotFound` for an unknown/deleted id.
+    pub fn get_template(env: Env, template_id: u32) -> CircleTemplate {
+        storage::read_template(&env, template_id)
+    }
+
+    /// Total number of templates ever created; ids run from zero.
+    pub fn total_templates(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::TemplateCount)
+            .unwrap_or(0)
+    }
+
+    /// List up to `MAX_PAGE_SIZE` templates from `start`, skipping deleted ids.
+    pub fn get_templates(env: Env, start: u32, limit: u32) -> Vec<(u32, CircleTemplate)> {
+        let total: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TemplateCount)
+            .unwrap_or(0);
+        let end = total.min(start.saturating_add(limit.min(MAX_PAGE_SIZE)));
+        let mut result = Vec::new(&env);
+        for id in start..end {
+            if storage::has_template(&env, id) {
+                result.push_back((id, storage::read_template(&env, id)));
+            }
+        }
+        result
+    }
+
+    /// Create a circle using the stored parameters for `template_id`.
+    pub fn create_circle_from_template(env: Env, creator: Address, template_id: u32) -> u32 {
+        let template = storage::read_template(&env, template_id);
+        create_circle_from_params(env, creator, template.params)
     }
 
     /// Creator only: open a new circle and escrow the creator's deposit.
@@ -1252,6 +1330,21 @@ fn create_circle_from_params(env: Env, creator: Address, params: CircleParams) -
     )
 }
 
+fn validate_circle_template(env: &Env, name: &Bytes, params: &CircleParams) {
+    if name.len() == 0 {
+        panic_with_error!(env, Error::BadParams);
+    }
+    validation::validate_circle_metadata(name, &None, env);
+    validation::validate_circle_metadata(&params.name, &params.description, env);
+    validation::validate_create_params(
+        params.contribution,
+        params.deposit,
+        params.size,
+        params.period_secs,
+        env,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_circle_inner(
     env: Env,
@@ -1623,3 +1716,6 @@ mod test_issue_358;
 
 #[cfg(test)]
 mod test_issue_359;
+
+#[cfg(test)]
+mod test_issue_360;

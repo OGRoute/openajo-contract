@@ -71,6 +71,18 @@ the admin recover unused pool funds. An eligible contribution made strictly
 before the configured cutoff pays the bonus to the credited member; prepayments
 do not earn a bonus.
 
+### Circle templates
+
+The admin manages persistent templates with `create_template(name, params)`,
+`update_template(template_id, name, params)`, and
+`delete_template(template_id)`. Names must be non-empty valid UTF-8 of at most
+64 bytes, and the circle parameters are validated before storage. Anyone can
+inspect a single template with `get_template` or list templates with
+`get_templates(start, limit)`. A creator can call
+`create_circle_from_template(creator, template_id)` to create a circle from the
+stored `CircleParams`; ordinary creation validation and creator authorization
+still apply.
+
 ### Creating a circle
 
 Each creation function escrows the creator's deposit, adds the creator as the
@@ -108,6 +120,11 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 | --- | --- | --- |
 | `creator` | `Address` | Creates the circle and becomes its first member |
 | `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above |
+
+#### `create_circle_from_template(creator, template_id) -> u32`
+
+Creates a circle from a stored template's `CircleParams`. The creator still
+authorizes and funds the usual deposit, and creation-time checks still apply.
 
 #### `create_circle_with_schedule(creator, params, schedule) -> u32`
 
@@ -161,6 +178,9 @@ Anyone can call these. `circle_id` is a `u32` and `member` an `Address`.
 | --- | --- |
 | `get_bonus_pool(token) -> i128` | Available bonus funds for the token |
 | `get_early_bonus(circle_id) -> Option<EarlyBonus>` | The circle's configured early window and rate |
+| `get_template(template_id) -> CircleTemplate` | A named reusable parameter set; raises `NotFound` for a missing or deleted template |
+| `get_templates(start, limit) -> Vec<(u32, CircleTemplate)>` | Up to `MAX_PAGE_SIZE` template records, skipping deleted ids |
+| `total_templates() -> u32` | Number of templates ever created |
 | `get_circle(circle_id) -> Circle` | The circle's settings and state |
 | `get_circles(start, limit) -> Vec<(u32, Circle)>` | Circles with ids from `start: u32`, at most `limit: u32` and never more than `MAX_PAGE_SIZE` (`50`) |
 | `total_circles() -> u32` | Number of circles ever created; ids run from `0` |
@@ -198,6 +218,8 @@ Keys are the variants of `DataKey` in [`src/storage.rs`](src/storage.rs).
 | `BonusPool(token)` | persistent | `i128` | Available shared bonus funds for the token (#359) |
 | `PenaltyEscalation(id)` | persistent | `PenaltyEscalation` | Optional repeat-miss slash schedule (#358) |
 | `DefaultStreak(id, address)` | persistent | `u32` | Consecutive missed contributions for that member (#358) |
+| `TemplateCount` | instance | `u32` | Number of circle templates ever created (#360) |
+| `Template(id)` | persistent | `CircleTemplate` | Admin-managed named circle parameters (#360) |
 
 Writing a persistent entry extends its lifetime to about 30 days once less than
 about 15 days remain. A `Paid` flag instead lives until its cycle deadline plus

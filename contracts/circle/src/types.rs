@@ -29,6 +29,14 @@ pub struct EarlyBonus {
     pub bonus_bps: u32,
 }
 
+/// Admin-managed named set of circle creation parameters.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CircleTemplate {
+    pub name: Bytes,
+    pub params: CircleParams,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub struct GlobalConfig {
