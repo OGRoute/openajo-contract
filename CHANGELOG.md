@@ -13,6 +13,11 @@ here without a version bump.
 
 ## [Unreleased]
 
+### Added
+
+- CI: a testnet deploy preview per PR (#337), a daily `cargo audit` that opens an issue per new advisory (#338), and a WASM size delta comment (#339).
+- Tests running the circle against both a Stellar Asset Contract and a custom token, and `docs/reference/tokens.md` with the token requirements (#340). No contract change.
+
 ### Fixed
 
 - **Interface change (storage layout).** `circle`: `Paid` flags moved from
@@ -138,6 +143,16 @@ here without a version bump.
   the deadline, settles at deadline + 1.
 - `circle` lifecycle tests for a minimum-size (2-member) circle and a
   zero-deposit circle where a missed contribution defaults immediately.
+- `circle` tests for a future `start_at`: `settle_cycle` reverts before the
+  scheduled start, an unpaid cycle settles only after `start_at + period_secs`,
+  and a fully paid one settles at exactly `start_at + period_secs`.
+- `circle` tests pinning the `grace_secs` boundary at `deadline`,
+  `deadline + 1`, `deadline + grace_secs` and `deadline + grace_secs + 1`.
+- `circle` tests running two circle instances against one `reputation`
+  contract: records add up across instances, each outcome's `context` is the
+  reporting circle's id, and revoking one instance leaves the other reporting.
+- CI fails when `circle.wasm` or `reputation.wasm` exceeds `MAX_WASM_BYTES`
+  (25 KiB), a hard ceiling above the per-contract budgets.
 
 ### Changed
 
