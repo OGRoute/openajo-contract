@@ -67,4 +67,6 @@ pub enum Error {
     /// Raised by `join` and `join_circle` after the circle's `join_deadline`
     /// has passed; the circle can only be left, cancelled or expired (#35).
     JoinClosed = 27,
+    /// The configured early bonus pool cannot cover a reward.
+    BonusPoolInsufficient = 28,
 }

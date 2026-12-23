@@ -62,10 +62,19 @@ Auth: the stored admin.
 | `fee_bps` | `u32` | Fee rate, at most `MAX_FEE_BPS` (`1_000`, 10 %); `0` (the default) disables it |
 | `fee_recipient` | `Address` | Receives the fee |
 
+### Early bonus funding
+
+`fund_bonus_pool(token, funder, amount)` adds a positive amount to the shared
+pool for that token; `funder` must authorize the transfer. A protocol treasury
+can fund the same pool. `withdraw_bonus_pool(token, recipient, amount)` lets
+the admin recover unused pool funds. An eligible contribution made strictly
+before the configured cutoff pays the bonus to the credited member; prepayments
+do not earn a bonus.
+
 ### Creating a circle
 
-All three functions escrow the creator's deposit, add the creator as the first
-member and return the new circle's `u32` id. Auth: `creator`.
+Each creation function escrows the creator's deposit, adds the creator as the
+first member and returns the new circle's `u32` id. Auth: `creator`.
 
 #### `create_circle(creator, token, contribution, deposit, size, period_secs, meta, start_at, auto_settle, randomize_order, keeper_reward_bps) -> u32`
 
@@ -125,6 +134,7 @@ full-contribution slash behavior.
 | --- | --- | --- | --- |
 | `join(circle_id, member)` | `member` | `circle_id: u32`: circle to join<br>`member: Address`: joining address | Escrows the deposit and adds the member. The last member to join starts the circle |
 | `invite(circle_id, creator, member)` | `creator` | `circle_id: u32`: circle<br>`creator: Address`: its creator<br>`member: Address`: invited address | Adds the member to the creator-managed allow-list of an invite-only circle (#38); consumed when they join |
+| `set_early_bonus(circle_id, creator, deadline_percent, bonus_bps)` | `creator` | `deadline_percent: u32`: cutoff within each cycle (1–100)<br>`bonus_bps: u32`: fraction of contribution paid as bonus (1–10,000) | Configures a bonus window while the circle is Open; eligible `contribute`/`contribute_for` calls pay the credited member from the shared token pool (#359) |
 | `leave(circle_id, member)` | `member` | `circle_id: u32`: circle to leave<br>`member: Address`: leaving member, not the creator | Refunds the deposit and removes the member |
 | `remove_member(circle_id, creator, member)` | `creator` | `circle_id: u32`: the circle<br>`creator: Address`: its creator<br>`member: Address`: member to remove, not the creator | Refunds the deposit and removes the member |
 | `cancel(circle_id, creator)` | `creator` | `circle_id: u32`: circle to cancel<br>`creator: Address`: its creator | Refunds every deposit and closes the circle |
@@ -149,6 +159,8 @@ Anyone can call these. `circle_id` is a `u32` and `member` an `Address`.
 
 | Function | Returns |
 | --- | --- |
+| `get_bonus_pool(token) -> i128` | Available bonus funds for the token |
+| `get_early_bonus(circle_id) -> Option<EarlyBonus>` | The circle's configured early window and rate |
 | `get_circle(circle_id) -> Circle` | The circle's settings and state |
 | `get_circles(start, limit) -> Vec<(u32, Circle)>` | Circles with ids from `start: u32`, at most `limit: u32` and never more than `MAX_PAGE_SIZE` (`50`) |
 | `total_circles() -> u32` | Number of circles ever created; ids run from `0` |
@@ -182,6 +194,10 @@ Keys are the variants of `DataKey` in [`src/storage.rs`](src/storage.rs).
 | `PayoutOrder(id)` | persistent | `Vec<Address>` | Custom payout order, only if one was set |
 | `Paid(id, cycle, address)` | persistent | `bool` | The member paid for that cycle; removed when it settles |
 | `Invited(id, address)` | persistent | `bool` | The creator invited this address to the invite-only circle (#38); removed when they join |
+| `EarlyBonus(id)` | persistent | `EarlyBonus` | Optional early-contribution reward configuration (#359) |
+| `BonusPool(token)` | persistent | `i128` | Available shared bonus funds for the token (#359) |
+| `PenaltyEscalation(id)` | persistent | `PenaltyEscalation` | Optional repeat-miss slash schedule (#358) |
+| `DefaultStreak(id, address)` | persistent | `u32` | Consecutive missed contributions for that member (#358) |
 
 Writing a persistent entry extends its lifetime to about 30 days once less than
 about 15 days remain. A `Paid` flag instead lives until its cycle deadline plus
@@ -202,6 +218,7 @@ changing one is a breaking change.
 | `start` | `id` | The last member joins and the circle becomes `Active` |
 | `cancel` | `id` | The creator cancels the circle |
 | `contrib` | `(id, member, cycle)` | A member pays for a cycle |
+| `bonus` | `(id, member, amount, cycle)` | An early contribution earns a bonus from the token pool (#359) |
 | `invite` | `(id, creator, member)` | The creator invites an address to an invite-only circle (#38) |
 | `contrib_for` | `(id, payer, member, cycle)` | A sponsor paid a member's contribution via `contribute_for` (#40) |
 | `prepaid` | `(id, member, cycles, amount)` | A member prepaid contributions for several cycles (#41) |

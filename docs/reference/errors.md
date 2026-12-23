@@ -31,6 +31,7 @@ map against these numbers.
 | 25 | `TooManyDefaults` | `join` by an address whose recorded defaults exceed the circle's `max_defaults` gate (#39) |
 | 26 | `Paused` | Creating, joining, contributing or prepaying while the admin has the contract paused (#34) |
 | 27 | `JoinClosed` | `join` after the circle's `join_deadline` (#35) |
+| 28 | `BonusPoolInsufficient` | An eligible early contribution cannot be rewarded because the token's bonus pool is underfunded (#359) |
 
 ## `reputation`
 

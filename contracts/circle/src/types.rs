@@ -19,6 +19,16 @@ pub struct PenaltyEscalation {
     pub cap_bps: u32,
 }
 
+/// Early contribution reward configuration for a circle.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EarlyBonus {
+    /// Reward window cutoff as a percentage of the cycle period (1–100).
+    pub deadline_percent: u32,
+    /// Bonus as a fraction of the member's contribution (1–10,000 bps).
+    pub bonus_bps: u32,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub struct GlobalConfig {

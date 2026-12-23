@@ -58,6 +58,9 @@ fn every_circle_event_keeps_its_topics_and_data() {
     check(e, &id, "contrib", (7u32, a.clone(), 2u32), || {
         events::contrib(e, 7, &a, 2)
     });
+    check(e, &id, "bonus", (7u32, a.clone(), 10i128, 2u32), || {
+        events::early_bonus(e, 7, &a, 10, 2)
+    });
     check(e, &id, "invite", (7u32, a.clone(), b.clone()), || {
         events::invite(e, 7, &a, &b)
     });

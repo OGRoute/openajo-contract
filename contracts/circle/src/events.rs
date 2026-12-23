@@ -61,6 +61,14 @@ pub struct CircleContrib {
     pub cycle: u32,
 }
 
+#[contractevent(topics = ["circle", "bonus"], data_format = "vec")]
+pub struct CircleEarlyBonus {
+    pub id: u32,
+    pub member: Address,
+    pub amount: i128,
+    pub cycle: u32,
+}
+
 #[contractevent(topics = ["circle", "invite"], data_format = "vec")]
 pub struct CircleInvite {
     pub id: u32,
@@ -261,6 +269,17 @@ pub fn contrib(env: &Env, id: u32, member: &Address, cycle: u32) {
     CircleContrib {
         id,
         member: member.clone(),
+        cycle,
+    }
+    .publish(env);
+}
+
+/// Emitted when an early contribution earns a bonus from the token pool.
+pub fn early_bonus(env: &Env, id: u32, member: &Address, amount: i128, cycle: u32) {
+    CircleEarlyBonus {
+        id,
+        member: member.clone(),
+        amount,
         cycle,
     }
     .publish(env);

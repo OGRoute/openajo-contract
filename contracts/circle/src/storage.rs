@@ -4,7 +4,7 @@ use soroban_sdk::{contracttype, panic_with_error, Address, Env, Vec};
 use ttl_helpers::{extend_persistent, TTL_EXTEND};
 
 use crate::errors::Error;
-use crate::types::{Circle, GlobalConfig, MemberState, PenaltyEscalation};
+use crate::types::{Circle, EarlyBonus, GlobalConfig, MemberState, PenaltyEscalation};
 
 #[contracttype]
 #[derive(Clone)]
@@ -49,6 +49,10 @@ pub enum DataKey {
     PenaltyEscalation(u32),
     /// Consecutive missed contributions by member and circle — persistent storage.
     DefaultStreak(u32, Address),
+    /// Early bonus configuration by circle — persistent storage.
+    EarlyBonus(u32),
+    /// Available early bonus pool by token — persistent storage.
+    BonusPool(Address),
 }
 
 /// Read the global config from instance storage.
@@ -225,6 +229,37 @@ pub fn write_default_streak(env: &Env, id: u32, member: &Address, streak: u32) {
         env.storage().persistent().remove(&key);
     } else {
         env.storage().persistent().set(&key, &streak);
+        extend_persistent(env, &key);
+    }
+}
+
+/// Read a circle's optional early bonus configuration.
+pub fn read_early_bonus(env: &Env, id: u32) -> Option<EarlyBonus> {
+    env.storage().persistent().get(&DataKey::EarlyBonus(id))
+}
+
+/// Write a circle's early bonus configuration and extend its TTL.
+pub fn write_early_bonus(env: &Env, id: u32, bonus: &EarlyBonus) {
+    let key = DataKey::EarlyBonus(id);
+    env.storage().persistent().set(&key, bonus);
+    extend_persistent(env, &key);
+}
+
+/// Read the available early bonus pool for a token.
+pub fn read_bonus_pool(env: &Env, token: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::BonusPool(token.clone()))
+        .unwrap_or(0)
+}
+
+/// Set the available early bonus pool for a token and extend its TTL.
+pub fn write_bonus_pool(env: &Env, token: &Address, amount: i128) {
+    let key = DataKey::BonusPool(token.clone());
+    if amount == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &amount);
         extend_persistent(env, &key);
     }
 }

@@ -15,6 +15,10 @@ enum DataKey {
     Member(u32, Address),       // persistent — MemberState (incl. prepaid_cycles, #41)
     Paid(u32, u32, Address),    // persistent — bool, contributed for (circle, cycle, member)
     Invited(u32, Address),      // persistent — bool, creator invited this address (#38)
+    EarlyBonus(u32),          // persistent — early contribution window and bonus rate (#359)
+    BonusPool(Address),       // persistent — available early bonus funds per token (#359)
+    PenaltyEscalation(u32),      // persistent — repeat-miss slash schedule (#358)
+    DefaultStreak(u32, Address), // persistent — consecutive missed contributions (#358)
     Paused,                     // instance — bool, admin has paused new funds (#34)
 }
 ```

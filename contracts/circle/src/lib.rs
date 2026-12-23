@@ -89,7 +89,7 @@ use soroban_sdk::{
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
 use types::{
-    Circle, CircleParams, CircleStatus, GlobalConfig, MemberState, PayoutSchedule,
+    Circle, CircleParams, CircleStatus, EarlyBonus, GlobalConfig, MemberState, PayoutSchedule,
     PenaltyEscalation, ReputationRecord,
 };
 
@@ -220,6 +220,74 @@ impl CircleContract {
         env.storage().instance().set(&DataKey::Config, &config);
         extend_instance(&env);
         events::fee_updated(&env, fee, &token, &config.fee_recipient);
+    }
+
+    /// Fund the shared early-bonus pool for `token`. The funding address must
+    /// authorize the transfer; a protocol treasury can fund it like any wallet.
+    pub fn fund_bonus_pool(env: Env, token: Address, funder: Address, amount: i128) {
+        funder.require_auth();
+        if amount <= 0 {
+            panic_with_error!(&env, Error::BadParams);
+        }
+        let balance = storage::read_bonus_pool(&env, &token);
+        let new_balance = balance
+            .checked_add(amount)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::BadParams));
+        token::Client::new(&env, &token).transfer(&funder, env.current_contract_address(), &amount);
+        storage::write_bonus_pool(&env, &token, new_balance);
+    }
+
+    /// Admin only: recover unused early-bonus funds from a token pool.
+    pub fn withdraw_bonus_pool(env: Env, token: Address, recipient: Address, amount: i128) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        let balance = storage::read_bonus_pool(&env, &token);
+        if amount <= 0 || amount > balance {
+            panic_with_error!(&env, Error::BadParams);
+        }
+        storage::write_bonus_pool(&env, &token, balance - amount);
+        token::Client::new(&env, &token).transfer(
+            &env.current_contract_address(),
+            &recipient,
+            &amount,
+        );
+    }
+
+    /// Creator only: configure the early reward window and bonus rate on an
+    /// Open circle. The pool must be funded before an eligible contribution.
+    pub fn set_early_bonus(
+        env: Env,
+        circle_id: u32,
+        creator: Address,
+        deadline_percent: u32,
+        bonus_bps: u32,
+    ) {
+        creator.require_auth();
+        let circle = storage::read_circle(&env, circle_id);
+        validation::validate_is_creator(&circle, &creator, &env);
+        validation::validate_circle_open(&circle, &env);
+        if !(1..=100).contains(&deadline_percent) || bonus_bps == 0 || bonus_bps > BPS_DENOMINATOR {
+            panic_with_error!(&env, Error::BadParams);
+        }
+        storage::write_early_bonus(
+            &env,
+            circle_id,
+            &EarlyBonus {
+                deadline_percent,
+                bonus_bps,
+            },
+        );
+    }
+
+    /// View the optional early bonus configuration for a circle.
+    pub fn get_early_bonus(env: Env, circle_id: u32) -> Option<EarlyBonus> {
+        storage::read_circle(&env, circle_id);
+        storage::read_early_bonus(&env, circle_id)
+    }
+
+    /// View the available early-bonus pool balance for a token.
+    pub fn get_bonus_pool(env: Env, token: Address) -> i128 {
+        storage::read_bonus_pool(&env, &token)
     }
 
     /// Creator only: open a new circle and escrow the creator's deposit.
@@ -1322,6 +1390,11 @@ fn create_circle_inner(
     id
 }
 
+fn amount_for_bps(amount: i128, bps: u32) -> i128 {
+    let denominator = BPS_DENOMINATOR as i128;
+    (amount / denominator) * bps as i128 + (amount % denominator) * bps as i128 / denominator
+}
+
 /// Shared implementation of `contribute` and `contribute_for` (#40):
 /// `payer` authorises and funds the transfer, `member` is credited for the
 /// current cycle. For `contribute` the two are the same address; for
@@ -1344,6 +1417,33 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
         env.current_contract_address(),
         &circle.contribution,
     );
+    if let Some(bonus) = storage::read_early_bonus(&env, circle_id) {
+        let cycle_start = circle
+            .started_at
+            .saturating_add(u64::from(circle.current_cycle).saturating_mul(circle.period_secs));
+        let early_deadline = cycle_start.saturating_add(
+            circle
+                .period_secs
+                .saturating_mul(u64::from(bonus.deadline_percent))
+                / 100,
+        );
+        if env.ledger().timestamp() < early_deadline {
+            let amount = amount_for_bps(circle.contribution, bonus.bonus_bps);
+            if amount > 0 {
+                let pool = storage::read_bonus_pool(&env, &circle.token);
+                if pool < amount {
+                    panic_with_error!(&env, Error::BonusPoolInsufficient);
+                }
+                token::Client::new(&env, &circle.token).transfer(
+                    &env.current_contract_address(),
+                    &member,
+                    &amount,
+                );
+                storage::write_bonus_pool(&env, &circle.token, pool - amount);
+                events::early_bonus(&env, circle_id, &member, amount, circle.current_cycle);
+            }
+        }
+    }
     storage::write_default_streak(&env, circle_id, &member, 0);
     storage::write_paid(&env, circle_id, circle.current_cycle, &member, &circle);
     events::contrib(&env, circle_id, &member, circle.current_cycle);
@@ -1520,3 +1620,6 @@ mod test_issue_357;
 
 #[cfg(test)]
 mod test_issue_358;
+
+#[cfg(test)]
+mod test_issue_359;
