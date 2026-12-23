@@ -147,4 +147,10 @@ fn every_circle_event_keeps_its_topics_and_data() {
     check(e, &id, "feewdraw", (a.clone(), 42i128), || {
         events::fees_withdrawn(e, &a, 42)
     });
+    check(e, &id, "recurred", (7u32, 8u32), || {
+        events::recurred(e, 7, 8)
+    });
+    check(e, &id, "renewal_optout", (7u32, a.clone()), || {
+        events::renewal_opt_out(e, 7, &a)
+    });
 }

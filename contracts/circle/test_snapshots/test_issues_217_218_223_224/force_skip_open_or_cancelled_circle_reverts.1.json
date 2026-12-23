@@ -429,6 +429,14 @@
                 "map": [
                   {
                     "key": {
+                      "symbol": "auto_renew"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  },
+                  {
+                    "key": {
                       "symbol": "auto_settle"
                     },
                     "val": {
@@ -574,6 +582,12 @@
                     "val": {
                       "bool": false
                     }
+                  },
+                  {
+                    "key": {
+                      "symbol": "renewal_parent"
+                    },
+                    "val": "void"
                   },
                   {
                     "key": {

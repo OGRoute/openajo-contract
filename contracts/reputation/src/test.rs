@@ -2,7 +2,11 @@
 
 extern crate std;
 
-use crate::{errors::Error, types::Reputation, ReputationContract, ReputationContractClient};
+use crate::{
+    errors::Error,
+    types::{Reputation, ReputationTier},
+    ReputationContract, ReputationContractClient,
+};
 use soroban_sdk::{
     symbol_short,
     testutils::{
@@ -359,7 +363,12 @@ fn outcome_events_carry_the_circle_context() {
     client.set_reporter(&admin, &reporter, &true);
 
     client.report_completion(&reporter, &member, &42);
-    let topics: Vec<Val> = vec![
+    let tier_topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        symbol_short!("tier").into_val(&env),
+    ];
+    let completion_topics: Vec<Val> = vec![
         &env,
         symbol_short!("rep").into_val(&env),
         symbol_short!("complete").into_val(&env),
@@ -368,14 +377,30 @@ fn outcome_events_carry_the_circle_context() {
         &env,
         (
             client.address.clone(),
-            topics,
+            tier_topics,
+            (
+                member.clone(),
+                ReputationTier::Bronze,
+                ReputationTier::Gold,
+                10_000u32,
+            )
+                .into_val(&env),
+        ),
+        (
+            client.address.clone(),
+            completion_topics,
             (member.clone(), 42u64).into_val(&env),
         ),
     ];
     assert_eq!(env.events().all(), expected);
 
     client.report_default(&reporter, &member, &99);
-    let topics: Vec<Val> = vec![
+    let tier_topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        symbol_short!("tier").into_val(&env),
+    ];
+    let default_topics: Vec<Val> = vec![
         &env,
         symbol_short!("rep").into_val(&env),
         symbol_short!("default").into_val(&env),
@@ -384,7 +409,18 @@ fn outcome_events_carry_the_circle_context() {
         &env,
         (
             client.address.clone(),
-            topics,
+            tier_topics,
+            (
+                member.clone(),
+                ReputationTier::Gold,
+                ReputationTier::Bronze,
+                5_000u32,
+            )
+                .into_val(&env),
+        ),
+        (
+            client.address.clone(),
+            default_topics,
             (member.clone(), 99u64).into_val(&env),
         ),
     ];

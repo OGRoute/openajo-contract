@@ -68,6 +68,16 @@ auth. Reverts `BadParams` unless:
 The older `create_circle` and `create_circle_with_grace` entry points use an
 empty name, no description and `invite_only = false`.
 
+### `create_circle_with_recurrence(creator, params: RecurringCircleParams) -> u32`
+
+Creates a circle with the same base `CircleParams` plus `grace_secs`, `meta`,
+`start_at`, `auto_settle`, `randomize_order`, `keeper_reward_bps` and
+`auto_renew`. When enabled, completion automatically creates an active
+successor, excluding members who opted out. Deposits are carried into the
+successor only when at least two eligible members remain and each has the full
+configured deposit. Otherwise the circle completes as usual and refunds all
+remaining deposits. Existing creation entry points leave auto-renewal disabled.
+
 When `invite_only` is true, joining requires one of two creator-controlled
 credentials (#38): a per-address invitation from `invite` (see below), or an
 invite code whose SHA-256 hash the creator set with `set_invite_code` (the
@@ -194,6 +204,15 @@ Pays this cycle's `contribution` into escrow. Requires `member` auth.
 Reverts: `BadStatus` (not `Active`), `NotMember`, `Defaulted`, `Exited`,
 `AlreadyPaid`.
 
+### `opt_out_of_renewal(circle_id, member)`
+
+An authenticated member of an auto-renewing `Active` circle can permanently
+opt out of the next successor. The opt-out event is `renewal_optout`; the member
+is refunded when the current circle completes. If fewer than two members remain
+eligible, or any eligible member no longer has the full deposit, no successor
+is created and all remaining deposits are refunded. Reverts `NotMember` for a
+non-member and `BadStatus` unless the circle is active and configured to renew.
+
 ### `contribute_for(circle_id, payer, member)`
 
 Sponsor payment (#40): `payer` authorises and funds this cycle's
@@ -311,7 +330,7 @@ indexer.
 
 | Function | Returns |
 | --- | --- |
-| `get_circle(circle_id) -> Circle` | Full circle record. Reverts `NotFound`. |
+| `get_circle(circle_id) -> Circle` | Full circle record, including `auto_renew` and `renewal_parent`. Reverts `NotFound`. |
 | `get_members(circle_id) -> Vec<Address>` | Members in join order, or shuffle order after randomized activation. |
 | `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`, `misses`, `exited`, `prepaid_cycles`. |
 | `get_prepaid_cycles(circle_id, member) -> u32` | Future cycles already funded by `prepay_contribution` (#41). |
@@ -341,6 +360,8 @@ struct Circle {
     description: Option<Bytes>, // UTF-8, at most 256 bytes
     invite_only: bool,
     invite_hash: Option<BytesN<32>>,
+    auto_renew: bool,
+    renewal_parent: Option<u32>,
 }
 
 struct MemberState {

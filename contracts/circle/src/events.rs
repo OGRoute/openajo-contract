@@ -197,6 +197,18 @@ pub struct CircleFeesWithdrawn {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["circle", "recurred"], data_format = "vec")]
+pub struct CircleRecurred {
+    pub previous_id: u32,
+    pub new_id: u32,
+}
+
+#[contractevent(topics = ["circle", "renewal_optout"], data_format = "vec")]
+pub struct CircleRenewalOptOut {
+    pub id: u32,
+    pub member: Address,
+}
+
 /// Emitted once when the contract is initialized, with the admin that took
 /// control and the reputation contract it reports to.
 pub fn init(env: &Env, admin: &Address, reputation: &Address) {
@@ -479,6 +491,22 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
     CircleFeesWithdrawn {
         recipient: recipient.clone(),
         amount,
+    }
+    .publish(env);
+}
+
+pub fn recurred(env: &Env, previous_id: u32, new_id: u32) {
+    CircleRecurred {
+        previous_id,
+        new_id,
+    }
+    .publish(env);
+}
+
+pub fn renewal_opt_out(env: &Env, id: u32, member: &Address) {
+    CircleRenewalOptOut {
+        id,
+        member: member.clone(),
     }
     .publish(env);
 }

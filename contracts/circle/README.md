@@ -102,11 +102,23 @@ A short form. Every setting that is not in `params` is zero, off or unset.
 | `creator` | `Address` | Creates the circle and becomes its first member |
 | `params` | `CircleParams` | `token`, `contribution`, `deposit`, `size` and `period_secs`, as above |
 
+#### `create_circle_with_recurrence(creator, params) -> u32`
+
+Creates a circle from `RecurringCircleParams`, which wraps `CircleParams` and
+adds `grace_secs`, `meta`, `start_at`, `auto_settle`, `randomize_order`,
+`keeper_reward_bps` and `auto_renew`. When `auto_renew` is true, a completed
+circle creates an active successor for members who did not opt out. Deposits
+are reused only when at least two members remain and each has their full
+configured deposit; otherwise completion proceeds normally and remaining
+deposits are refunded. Existing creation entry points continue to set
+`auto_renew` to false.
+
 ### While a circle is `Open`
 
 | Function | Auth | Parameters | What it does |
 | --- | --- | --- | --- |
 | `join(circle_id, member)` | `member` | `circle_id: u32`: circle to join<br>`member: Address`: joining address | Escrows the deposit and adds the member. The last member to join starts the circle |
+| `opt_out_of_renewal(circle_id, member)` | `member` | `circle_id: u32`: the recurring circle<br>`member: Address`: opting-out member | Permanently opts out of its next renewal; callable while Active |
 | `invite(circle_id, creator, member)` | `creator` | `circle_id: u32`: circle<br>`creator: Address`: its creator<br>`member: Address`: invited address | Adds the member to the creator-managed allow-list of an invite-only circle (#38); consumed when they join |
 | `leave(circle_id, member)` | `member` | `circle_id: u32`: circle to leave<br>`member: Address`: leaving member, not the creator | Refunds the deposit and removes the member |
 | `remove_member(circle_id, creator, member)` | `creator` | `circle_id: u32`: the circle<br>`creator: Address`: its creator<br>`member: Address`: member to remove, not the creator | Refunds the deposit and removes the member |
@@ -165,11 +177,15 @@ Keys are the variants of `DataKey` in [`src/storage.rs`](src/storage.rs).
 | `PayoutOrder(id)` | persistent | `Vec<Address>` | Custom payout order, only if one was set |
 | `Paid(id, cycle, address)` | persistent | `bool` | The member paid for that cycle; removed when it settles |
 | `Invited(id, address)` | persistent | `bool` | The creator invited this address to the invite-only circle (#38); removed when they join |
+| `RenewalOptOut(id, address)` | persistent | `bool` | Member opted out of the circle's next renewal |
 
 Writing a persistent entry extends its lifetime to about 30 days once less than
 about 15 days remain. A `Paid` flag instead lives until its cycle deadline plus
 grace plus about 30 days (capped at the network maximum), derived from
 `period_secs`.
+
+`Circle.auto_renew` records whether a successor is requested;
+`Circle.renewal_parent` identifies the completed circle that created it.
 
 ## Events
 
@@ -195,6 +211,8 @@ changing one is a breaking change.
 | `payout` | `(id, recipient, amount, cycle, fee)` | The pot is paid; `amount` is what the recipient received |
 | `settle` | `(id, cycle, payers, slashed, recipient)` | A cycle settles; `recipient` is empty if nobody was left to pay |
 | `complete` | `id` | The circle completes |
+| `recurred` | `(previous_id, new_id)` | A completed recurring circle creates its successor |
+| `renewal_optout` | `(id, member)` | A member opts out of the next renewal |
 | `orderset` | `id` | A custom payout order is set |
 | `swappos` | `(id, a, b)` | Two members swap places |
 

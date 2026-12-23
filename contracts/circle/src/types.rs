@@ -121,6 +121,10 @@ pub struct Circle {
     pub invite_only: bool,
     /// SHA-256 hash of the current invite code, when one has been set.
     pub invite_hash: Option<BytesN<32>>,
+    /// Automatically create a full successor circle when this one completes.
+    pub auto_renew: bool,
+    /// Completed circle this circle was automatically created from.
+    pub renewal_parent: Option<u32>,
     /// Contributions already escrowed for cycles the admin skipped with
     /// `force_skip_cycle` (#224), raw token units. Added to the next
     /// settled cycle's pot so skipping a payout does not strand funds or
@@ -159,6 +163,20 @@ pub struct CircleParams {
     /// See [`Circle::join_deadline`] (#35). Must be in the future. `None` = no
     /// deadline.
     pub join_deadline: Option<u64>,
+}
+
+/// Extended settings for creating an auto-renewable circle.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecurringCircleParams {
+    pub circle: CircleParams,
+    pub grace_secs: u64,
+    pub meta: Option<BytesN<32>>,
+    pub start_at: u64,
+    pub auto_settle: bool,
+    pub randomize_order: bool,
+    pub keeper_reward_bps: u32,
+    pub auto_renew: bool,
 }
 
 #[contracttype]

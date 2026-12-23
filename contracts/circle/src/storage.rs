@@ -1,7 +1,7 @@
 //! Storage keys and helpers for the circle contract.
 
 use soroban_sdk::{contracttype, panic_with_error, Address, Env, Vec};
-use ttl_helpers::{extend_persistent, TTL_EXTEND};
+use ttl_helpers::{extend_persistent, extend_persistent_long, TTL_EXTEND};
 
 use crate::errors::Error;
 use crate::types::{Circle, GlobalConfig, MemberState};
@@ -45,6 +45,8 @@ pub enum DataKey {
     /// bool: set while the admin has paused new funds entering (#34).
     /// Instance storage.
     Paused,
+    /// bool: member opted out of auto-renewal for this circle.
+    RenewalOptOut(u32, Address),
 }
 
 /// Read the global config from instance storage.
@@ -87,10 +89,16 @@ pub fn write_members(env: &Env, id: u32, members: &Vec<Address>) {
 
 /// Read a member's state.
 pub fn read_member(env: &Env, id: u32, member: &Address) -> MemberState {
-    env.storage()
+    let state = env
+        .storage()
         .persistent()
         .get(&DataKey::Member(id, member.clone()))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotMember))
+        .unwrap_or_else(|| panic_with_error!(env, Error::NotMember));
+    let renewal_key = DataKey::RenewalOptOut(id, member.clone());
+    if env.storage().persistent().has(&renewal_key) {
+        extend_persistent_long(env, &renewal_key);
+    }
+    state
 }
 
 /// Write a member's state and extend its TTL.
@@ -98,6 +106,10 @@ pub fn write_member(env: &Env, id: u32, member: &Address, state: &MemberState) {
     let key = DataKey::Member(id, member.clone());
     env.storage().persistent().set(&key, state);
     extend_persistent(env, &key);
+    let renewal_key = DataKey::RenewalOptOut(id, member.clone());
+    if env.storage().persistent().has(&renewal_key) {
+        extend_persistent_long(env, &renewal_key);
+    }
 }
 
 /// Assumed ledger close time, used to turn seconds into ledgers.
@@ -178,6 +190,23 @@ pub fn remove_invite(env: &Env, id: u32, member: &Address) {
     env.storage()
         .persistent()
         .remove(&DataKey::Invited(id, member.clone()));
+}
+
+/// Whether a member opted out of the circle's next automatic renewal.
+pub fn renewal_opted_out(env: &Env, id: u32, member: &Address) -> bool {
+    let key = DataKey::RenewalOptOut(id, member.clone());
+    let opted_out = env.storage().persistent().get(&key).unwrap_or(false);
+    if opted_out {
+        extend_persistent_long(env, &key);
+    }
+    opted_out
+}
+
+/// Persist a member's opt-out until the circle completes.
+pub fn write_renewal_opt_out(env: &Env, id: u32, member: &Address) {
+    let key = DataKey::RenewalOptOut(id, member.clone());
+    env.storage().persistent().set(&key, &true);
+    extend_persistent_long(env, &key);
 }
 
 /// Read the custom payout order for a circle, if one has been set.
