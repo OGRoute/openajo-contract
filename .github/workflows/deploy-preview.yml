@@ -1,0 +1,64 @@
+name: Deploy preview
+
+# Deploys both contracts to testnet for each PR. No secrets: each run makes a
+# new account and funds it from friendbot, so fork PRs work too. The comment is
+# posted by pr-comments.yml, which holds the write token.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    paths:
+      - "contracts/**"
+      - "scripts/**"
+      - "Cargo.*"
+      - ".github/workflows/deploy-preview.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to testnet
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      STELLAR_CLI_VERSION: 28.1.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: wasm32v1-none
+
+      - name: Install stellar CLI
+        run: |
+          curl -sSfL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C /usr/local/bin stellar
+
+      - name: Deploy
+        env:
+          STELLAR_NETWORK: testnet
+          STELLAR_IDENTITY: preview-${{ github.run_id }}
+          DEPLOYMENTS_DIR: ${{ runner.temp }}/preview
+        run: ./scripts/deploy.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deploy-preview
+          path: ${{ runner.temp }}/preview/testnet.json
+
+  # Gives pr-comments.yml a completed run to react to when the PR closes.
+  retire:
+    name: Retire preview
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Preview retired."
