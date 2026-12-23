@@ -1815,6 +1815,33 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "AutoRenew"
+                  },
+                  {
+                    "u32": 1
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "bool": true
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 518400
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "Circle"
                   },
                   {
@@ -1825,14 +1852,6 @@
               "durability": "persistent",
               "val": {
                 "map": [
-                  {
-                    "key": {
-                      "symbol": "auto_renew"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  },
                   {
                     "key": {
                       "symbol": "auto_settle"
@@ -1980,12 +1999,6 @@
                     "val": {
                       "bool": false
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "renewal_parent"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {
@@ -2069,14 +2082,6 @@
                 "map": [
                   {
                     "key": {
-                      "symbol": "auto_renew"
-                    },
-                    "val": {
-                      "bool": true
-                    }
-                  },
-                  {
-                    "key": {
                       "symbol": "auto_settle"
                     },
                     "val": {
@@ -2222,12 +2227,6 @@
                     "val": {
                       "bool": false
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "renewal_parent"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {

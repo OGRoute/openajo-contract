@@ -49,8 +49,8 @@ fn completed_recurring_circle_reuses_deposits_and_inherits_settings() {
     assert_eq!(f.client.total_circles(), 2);
     let next = f.client.get_circle(&1);
     assert_eq!(next.status, CircleStatus::Active);
-    assert_eq!(next.renewal_parent, Some(id));
-    assert!(next.auto_renew);
+    assert_eq!(f.client.renewal_parent(&1), Some(id));
+    assert!(f.client.is_auto_renewing(&1));
     assert_eq!(next.contribution, 100);
     assert_eq!(next.deposit, 150);
     assert_eq!(next.period_secs, 3_600);
@@ -188,7 +188,7 @@ fn forced_final_skip_uses_the_same_renewal_path() {
     f.client.force_skip_cycle(&id);
 
     assert_eq!(f.client.total_circles(), 2);
-    assert_eq!(f.client.get_circle(&1).renewal_parent, Some(id));
+    assert_eq!(f.client.renewal_parent(&1), Some(id));
 }
 
 #[test]

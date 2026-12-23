@@ -47,6 +47,10 @@ pub enum DataKey {
     Paused,
     /// bool: member opted out of auto-renewal for this circle.
     RenewalOptOut(u32, Address),
+    /// bool: automatically create a successor when this circle completes.
+    AutoRenew(u32),
+    /// The completed circle that automatically created this circle.
+    RenewalParent(u32),
 }
 
 /// Read the global config from instance storage.
@@ -59,10 +63,16 @@ pub fn read_config(env: &Env) -> GlobalConfig {
 
 /// Read a circle from persistent storage.
 pub fn read_circle(env: &Env, id: u32) -> Circle {
-    env.storage()
+    let circle = env
+        .storage()
         .persistent()
         .get(&DataKey::Circle(id))
-        .unwrap_or_else(|| panic_with_error!(env, Error::NotFound))
+        .unwrap_or_else(|| panic_with_error!(env, Error::NotFound));
+    let auto_renew_key = DataKey::AutoRenew(id);
+    if env.storage().persistent().has(&auto_renew_key) {
+        extend_persistent(env, &auto_renew_key);
+    }
+    circle
 }
 
 /// Write a circle to persistent storage and extend its TTL.
@@ -207,6 +217,34 @@ pub fn write_renewal_opt_out(env: &Env, id: u32, member: &Address) {
     let key = DataKey::RenewalOptOut(id, member.clone());
     env.storage().persistent().set(&key, &true);
     extend_persistent_long(env, &key);
+}
+
+pub fn auto_renew(env: &Env, id: u32) -> bool {
+    env.storage()
+        .persistent()
+        .get(&DataKey::AutoRenew(id))
+        .unwrap_or(false)
+}
+
+pub fn set_auto_renew(env: &Env, id: u32) {
+    let key = DataKey::AutoRenew(id);
+    env.storage().persistent().set(&key, &true);
+    extend_persistent(env, &key);
+}
+
+pub fn renewal_parent(env: &Env, id: u32) -> Option<u32> {
+    let key = DataKey::RenewalParent(id);
+    let parent = env.storage().persistent().get(&key);
+    if parent.is_some() {
+        extend_persistent(env, &key);
+    }
+    parent
+}
+
+pub fn set_renewal_parent(env: &Env, id: u32, parent_id: u32) {
+    let key = DataKey::RenewalParent(id);
+    env.storage().persistent().set(&key, &parent_id);
+    extend_persistent(env, &key);
 }
 
 /// Read the custom payout order for a circle, if one has been set.

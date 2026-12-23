@@ -184,8 +184,8 @@ about 15 days remain. A `Paid` flag instead lives until its cycle deadline plus
 grace plus about 30 days (capped at the network maximum), derived from
 `period_secs`.
 
-`Circle.auto_renew` records whether a successor is requested;
-`Circle.renewal_parent` identifies the completed circle that created it.
+`is_auto_renewing(circle_id)` reports whether a successor is configured, and
+`renewal_parent(circle_id)` identifies the completed circle that created it.
 
 ## Events
 

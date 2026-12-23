@@ -389,7 +389,7 @@ impl CircleContract {
     pub fn opt_out_of_renewal(env: Env, circle_id: u32, member: Address) {
         member.require_auth();
         let circle = storage::read_circle(&env, circle_id);
-        if circle.status != CircleStatus::Active || !circle.auto_renew {
+        if circle.status != CircleStatus::Active || !storage::auto_renew(&env, circle_id) {
             panic_with_error!(&env, Error::BadStatus);
         }
         storage::read_member(&env, circle_id, &member);
@@ -398,6 +398,18 @@ impl CircleContract {
         }
         storage::write_renewal_opt_out(&env, circle_id, &member);
         events::renewal_opt_out(&env, circle_id, &member);
+    }
+
+    /// Anyone: whether a circle is configured to create a successor on completion.
+    pub fn is_auto_renewing(env: Env, circle_id: u32) -> bool {
+        storage::read_circle(&env, circle_id);
+        storage::auto_renew(&env, circle_id)
+    }
+
+    /// Anyone: the completed circle that created this one, if it was renewed.
+    pub fn renewal_parent(env: Env, circle_id: u32) -> Option<u32> {
+        storage::read_circle(&env, circle_id);
+        storage::renewal_parent(&env, circle_id)
     }
 
     /// Creator only, while Open: update the circle's name and description.
@@ -1319,12 +1331,13 @@ fn create_circle_inner(
         description,
         invite_only,
         invite_hash: None,
-        auto_renew,
-        renewal_parent: None,
         carried_pot: 0,
         join_deadline,
     };
     storage::write_circle(&env, id, &circle);
+    if auto_renew {
+        storage::set_auto_renew(&env, id);
+    }
     storage::write_members(&env, id, &vec![&env, creator.clone()]);
     storage::write_member(&env, id, &creator, &MemberState::new(deposit));
     env.storage().instance().set(&DataKey::Count, &(id + 1));
@@ -1358,8 +1371,6 @@ pub(crate) fn create_renewed_circle(
     circle.ended_at = 0;
     circle.carried_pot = 0;
     circle.join_deadline = None;
-    circle.auto_renew = true;
-    circle.renewal_parent = Some(previous_id);
 
     let custom_order = storage::read_payout_order(env, previous_id);
     let mut next_custom_order = None;
@@ -1387,6 +1398,8 @@ pub(crate) fn create_renewed_circle(
     }
 
     storage::write_circle(env, id, &circle);
+    storage::set_auto_renew(env, id);
+    storage::set_renewal_parent(env, id, previous_id);
     storage::write_members(env, id, &next_members);
     for member in next_members.iter() {
         storage::write_member(env, id, &member, &MemberState::new(circle.deposit));

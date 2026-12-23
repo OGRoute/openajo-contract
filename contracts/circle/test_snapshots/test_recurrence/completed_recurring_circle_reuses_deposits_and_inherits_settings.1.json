@@ -796,6 +796,8 @@
     [],
     [],
     [],
+    [],
+    [],
     []
   ],
   "ledger": {
@@ -2322,6 +2324,60 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "AutoRenew"
+                  },
+                  {
+                    "u32": 0
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "bool": true
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 518400
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "AutoRenew"
+                  },
+                  {
+                    "u32": 1
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "bool": true
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 518400
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "Circle"
                   },
                   {
@@ -2332,14 +2388,6 @@
               "durability": "persistent",
               "val": {
                 "map": [
-                  {
-                    "key": {
-                      "symbol": "auto_renew"
-                    },
-                    "val": {
-                      "bool": true
-                    }
-                  },
                   {
                     "key": {
                       "symbol": "auto_settle"
@@ -2490,12 +2538,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "renewal_parent"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "size"
                     },
                     "val": {
@@ -2574,14 +2616,6 @@
               "durability": "persistent",
               "val": {
                 "map": [
-                  {
-                    "key": {
-                      "symbol": "auto_renew"
-                    },
-                    "val": {
-                      "bool": true
-                    }
-                  },
                   {
                     "key": {
                       "symbol": "auto_settle"
@@ -2728,14 +2762,6 @@
                     },
                     "val": {
                       "bool": false
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "renewal_parent"
-                    },
-                    "val": {
-                      "u32": 0
                     }
                   },
                   {
@@ -3360,6 +3386,33 @@
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "u32": 0
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 518400
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "RenewalParent"
+                  },
+                  {
+                    "u32": 1
                   }
                 ]
               },

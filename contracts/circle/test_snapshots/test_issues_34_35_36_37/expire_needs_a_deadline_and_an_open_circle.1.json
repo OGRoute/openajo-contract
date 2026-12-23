@@ -954,14 +954,6 @@
                 "map": [
                   {
                     "key": {
-                      "symbol": "auto_renew"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  },
-                  {
-                    "key": {
                       "symbol": "auto_settle"
                     },
                     "val": {
@@ -1110,12 +1102,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "renewal_parent"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "size"
                     },
                     "val": {
@@ -1194,14 +1180,6 @@
               "durability": "persistent",
               "val": {
                 "map": [
-                  {
-                    "key": {
-                      "symbol": "auto_renew"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  },
                   {
                     "key": {
                       "symbol": "auto_settle"
@@ -1351,12 +1329,6 @@
                     "val": {
                       "bool": false
                     }
-                  },
-                  {
-                    "key": {
-                      "symbol": "renewal_parent"
-                    },
-                    "val": "void"
                   },
                   {
                     "key": {

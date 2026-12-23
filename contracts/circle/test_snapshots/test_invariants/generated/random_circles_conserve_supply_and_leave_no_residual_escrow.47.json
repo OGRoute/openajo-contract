@@ -114,10 +114,10 @@
                   "address": "CCABDO7UZXYE4W6GVSEGSNNZTKSLFQGKXXQTH6OX7M7GKZ4Z6CUJNGZN"
                 },
                 {
-                  "i128": "97"
+                  "i128": "176"
                 },
                 {
-                  "i128": "153"
+                  "i128": "400"
                 },
                 {
                   "u32": 2
@@ -155,7 +155,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                     },
                     {
-                      "i128": "153"
+                      "i128": "400"
                     }
                   ]
                 }
@@ -198,7 +198,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                     },
                     {
-                      "i128": "153"
+                      "i128": "400"
                     }
                   ]
                 }
@@ -250,7 +250,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                     },
                     {
-                      "i128": "97"
+                      "i128": "176"
                     }
                   ]
                 }
@@ -595,7 +595,7 @@
               "val": {
                 "vec": [
                   {
-                    "symbol": "Bronze"
+                    "symbol": "Gold"
                   }
                 ]
               }
@@ -661,7 +661,7 @@
                       "symbol": "completed"
                     },
                     "val": {
-                      "u32": 0
+                      "u32": 1
                     }
                   },
                   {
@@ -669,22 +669,22 @@
                       "symbol": "defaulted"
                     },
                     "val": {
-                      "u32": 1
+                      "u32": 0
                     }
                   },
                   {
                     "key": {
                       "symbol": "last_completed_at"
                     },
-                    "val": "void"
+                    "val": {
+                      "u64": "7201"
+                    }
                   },
                   {
                     "key": {
                       "symbol": "last_defaulted_at"
                     },
-                    "val": {
-                      "u64": "7201"
-                    }
+                    "val": "void"
                   }
                 ]
               }
@@ -969,14 +969,6 @@
                 "map": [
                   {
                     "key": {
-                      "symbol": "auto_renew"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  },
-                  {
-                    "key": {
                       "symbol": "auto_settle"
                     },
                     "val": {
@@ -996,7 +988,7 @@
                       "symbol": "contribution"
                     },
                     "val": {
-                      "i128": "97"
+                      "i128": "176"
                     }
                   },
                   {
@@ -1020,7 +1012,7 @@
                       "symbol": "deposit"
                     },
                     "val": {
-                      "i128": "153"
+                      "i128": "400"
                     }
                   },
                   {
@@ -1125,12 +1117,6 @@
                   },
                   {
                     "key": {
-                      "symbol": "renewal_parent"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
                       "symbol": "size"
                     },
                     "val": {
@@ -1142,7 +1128,7 @@
                       "symbol": "slashed_total"
                     },
                     "val": {
-                      "i128": "250"
+                      "i128": "528"
                     }
                   },
                   {
@@ -1217,7 +1203,7 @@
                       "symbol": "defaulted"
                     },
                     "val": {
-                      "bool": true
+                      "bool": false
                     }
                   },
                   {
@@ -1656,7 +1642,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "100041"
+                      "i128": "100000"
                     }
                   },
                   {
@@ -1708,7 +1694,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "99959"
+                      "i128": "100000"
                     }
                   },
                   {

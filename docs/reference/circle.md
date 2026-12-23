@@ -330,7 +330,9 @@ indexer.
 
 | Function | Returns |
 | --- | --- |
-| `get_circle(circle_id) -> Circle` | Full circle record, including `auto_renew` and `renewal_parent`. Reverts `NotFound`. |
+| `get_circle(circle_id) -> Circle` | Full circle record. Reverts `NotFound`. |
+| `is_auto_renewing(circle_id) -> bool` | Whether completion can create a successor. Reverts `NotFound`. |
+| `renewal_parent(circle_id) -> Option<u32>` | The completed circle that created this one, if it was renewed. |
 | `get_members(circle_id) -> Vec<Address>` | Members in join order, or shuffle order after randomized activation. |
 | `get_member(circle_id, member) -> MemberState` | `deposit_remaining`, `received`, `defaulted`, `misses`, `exited`, `prepaid_cycles`. |
 | `get_prepaid_cycles(circle_id, member) -> u32` | Future cycles already funded by `prepay_contribution` (#41). |
@@ -360,8 +362,6 @@ struct Circle {
     description: Option<Bytes>, // UTF-8, at most 256 bytes
     invite_only: bool,
     invite_hash: Option<BytesN<32>>,
-    auto_renew: bool,
-    renewal_parent: Option<u32>,
 }
 
 struct MemberState {

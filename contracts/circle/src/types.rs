@@ -121,10 +121,6 @@ pub struct Circle {
     pub invite_only: bool,
     /// SHA-256 hash of the current invite code, when one has been set.
     pub invite_hash: Option<BytesN<32>>,
-    /// Automatically create a full successor circle when this one completes.
-    pub auto_renew: bool,
-    /// Completed circle this circle was automatically created from.
-    pub renewal_parent: Option<u32>,
     /// Contributions already escrowed for cycles the admin skipped with
     /// `force_skip_cycle` (#224), raw token units. Added to the next
     /// settled cycle's pot so skipping a payout does not strand funds or

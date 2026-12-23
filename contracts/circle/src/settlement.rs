@@ -118,7 +118,7 @@ fn renewal_members(
     circle: &Circle,
     members: &Vec<Address>,
 ) -> Option<Vec<Address>> {
-    if !circle.auto_renew {
+    if !crate::storage::auto_renew(env, circle_id) {
         return None;
     }
     let mut candidates = Vec::new(env);
