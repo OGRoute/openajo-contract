@@ -1,0 +1,45 @@
+name: PR comments
+
+# workflow_run always uses this file and these scripts from the default branch,
+# so a PR cannot change the code that holds the write token. Nothing from the PR
+# is executed here: its artifacts are read as data and validated.
+on:
+  workflow_run:
+    workflows: ["WASM size", "Deploy preview"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    name: Comment on the PR
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      KIND: ${{ github.event.workflow_run.name == 'WASM size' && 'wasm-size' || 'preview' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # A closed PR's run has no artifact.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/artifacts
+          merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Post or update the comment
+        run: |
+          mkdir -p "$RUNNER_TEMP/artifacts"
+          python3 scripts/ci/comment.py "$KIND" "$RUNNER_TEMP/artifacts"

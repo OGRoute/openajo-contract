@@ -1,10 +1,12 @@
 //! Parameter validation helpers for the circle contract.
 
-use soroban_sdk::{panic_with_error, Env};
+use soroban_sdk::{panic_with_error, Bytes, Env};
 
 use crate::errors::Error;
 use crate::types::{Circle, CircleStatus};
-use crate::{MAX_CIRCLE_SIZE, MIN_PERIOD_SECS};
+use crate::{
+    MAX_CIRCLE_DESCRIPTION_BYTES, MAX_CIRCLE_NAME_BYTES, MAX_CIRCLE_SIZE, MIN_PERIOD_SECS,
+};
 
 /// Validate circle creation parameters; `size` must be between 2 and
 /// [`MAX_CIRCLE_SIZE`] and `period_secs` at least [`MIN_PERIOD_SECS`].
@@ -29,6 +31,27 @@ pub fn validate_create_params(
 pub fn validate_min_contribution(contribution: i128, min_contribution: i128, env: &Env) {
     if contribution < min_contribution {
         panic_with_error!(env, Error::BadParams);
+    }
+}
+
+/// Validate the byte-length limits for circle metadata.
+pub fn validate_circle_metadata(name: &Bytes, description: &Option<Bytes>, env: &Env) {
+    if name.len() > MAX_CIRCLE_NAME_BYTES {
+        panic_with_error!(env, Error::BadParams);
+    }
+    let name_buffer = name.to_buffer::<{ MAX_CIRCLE_NAME_BYTES as usize }>();
+    if core::str::from_utf8(name_buffer.as_slice()).is_err() {
+        panic_with_error!(env, Error::BadParams);
+    }
+
+    if let Some(value) = description {
+        if value.len() > MAX_CIRCLE_DESCRIPTION_BYTES {
+            panic_with_error!(env, Error::BadParams);
+        }
+        let description_buffer = value.to_buffer::<{ MAX_CIRCLE_DESCRIPTION_BYTES as usize }>();
+        if core::str::from_utf8(description_buffer.as_slice()).is_err() {
+            panic_with_error!(env, Error::BadParams);
+        }
     }
 }
 

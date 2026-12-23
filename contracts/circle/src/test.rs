@@ -500,8 +500,10 @@ fn non_creator_cancel_panics() {
     f.client.cancel(&id, b);
 }
 
+// A sole creator may leave, which cancels the circle (#37). With anyone else
+// in it the creator still cannot walk out.
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #11)")]
 fn creator_leave_panics() {
     let f = setup();
     let a = &f.members[0];
@@ -518,6 +520,7 @@ fn creator_leave_panics() {
         &false,
         &0u32,
     );
+    f.client.join(&id, &f.members[1]);
     f.client.leave(&id, a);
 }
 
@@ -735,7 +738,7 @@ fn create_circle_with_params_uses_bundle_and_defaults() {
     let a = &f.members[0];
     let id = f
         .client
-        .create_circle_with_params(a, &params(&f.token.address, 3));
+        .create_circle_with_params(a, &params(&f.env, &f.token.address, 3));
     let circle = f.client.get_circle(&id);
     assert_eq!(circle.contribution, CONTRIB);
     assert_eq!(circle.deposit, DEPOSIT);
@@ -2523,6 +2526,7 @@ fn member_state(deposit_remaining: i128, received: bool, defaulted: bool) -> Mem
         defaulted,
         misses: 0,
         exited: false,
+        prepaid_cycles: 0,
     }
 }
 
@@ -2817,10 +2821,10 @@ fn create_circle_extends_persistent_ttl() {
         &0u32,
     );
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Members(id),
-        crate::types::DataKey::Member(id, a.clone()),
-        crate::types::DataKey::OpenCircles(a.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Members(id),
+        crate::storage::DataKey::Member(id, a.clone()),
+        crate::storage::DataKey::OpenCircles(a.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2852,9 +2856,9 @@ fn join_extends_persistent_ttl() {
     );
     f.client.join(&id, b);
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Members(id),
-        crate::types::DataKey::Member(id, b.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Members(id),
+        crate::storage::DataKey::Member(id, b.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2883,7 +2887,7 @@ fn leave_extends_persistent_ttl() {
     );
     f.client.join(&id, b);
     f.client.leave(&id, b);
-    let key = crate::types::DataKey::Members(id);
+    let key = crate::storage::DataKey::Members(id);
     let ttl = f.env.as_contract(&f.client.address, || {
         f.env.storage().persistent().get_ttl(&key)
     });
@@ -2911,10 +2915,10 @@ fn cancel_extends_persistent_ttl() {
     f.client.join(&id, b);
     f.client.cancel(&id, a);
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Member(id, a.clone()),
-        crate::types::DataKey::Member(id, b.clone()),
-        crate::types::DataKey::OpenCircles(a.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Member(id, a.clone()),
+        crate::storage::DataKey::Member(id, b.clone()),
+        crate::storage::DataKey::OpenCircles(a.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2934,13 +2938,13 @@ fn settle_cycle_extends_persistent_ttl() {
     f.client.settle_cycle(&id, &f.members[0]);
     crate::test_utils::assert_balance_invariant(&f, id);
     for m in f.members.iter() {
-        let key = crate::types::DataKey::Member(id, m.clone());
+        let key = crate::storage::DataKey::Member(id, m.clone());
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
         });
         assert!(ttl >= 518_400, "settle_cycle did not extend persistent TTL");
     }
-    let key = crate::types::DataKey::Circle(id);
+    let key = crate::storage::DataKey::Circle(id);
     let ttl = f.env.as_contract(&f.client.address, || {
         f.env.storage().persistent().get_ttl(&key)
     });
@@ -2963,14 +2967,14 @@ fn paid_flags_removed_after_settlement() {
     crate::test_utils::assert_balance_invariant(&f, id);
 
     // After settlement the Paid flags for cycle 0 must be absent from
-    // temporary storage.  `as_contract` runs the closure in the circle
-    // contract's storage context so we can inspect its temporary keys.
-    use crate::types::DataKey;
+    // persistent storage.  `as_contract` runs the closure in the circle
+    // contract's storage context so we can inspect its persistent keys.
+    use crate::storage::DataKey;
     for m in [a, b, c] {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
                 .storage()
-                .temporary()
+                .persistent()
                 .has(&DataKey::Paid(id, 0, m.clone()))
         });
         assert!(
@@ -2993,13 +2997,13 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     f.client.settle_cycle(&id, &f.members[0]);
     crate::test_utils::assert_balance_invariant(&f, id);
 
-    use crate::types::DataKey;
+    use crate::storage::DataKey;
     // Flags for the two payers must be gone.
     for m in [a, b] {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
                 .storage()
-                .temporary()
+                .persistent()
                 .has(&DataKey::Paid(id, 0, m.clone()))
         });
         assert!(
@@ -3011,7 +3015,7 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     let c_absent = f.env.as_contract(&f.client.address, || {
         !f.env
             .storage()
-            .temporary()
+            .persistent()
             .has(&DataKey::Paid(id, 0, c.clone()))
     });
     assert!(c_absent);
