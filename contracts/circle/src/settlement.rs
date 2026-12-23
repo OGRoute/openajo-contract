@@ -1,11 +1,12 @@
 //! Settlement logic for the circle contract.
 
 use core::cmp::min;
+use ttl_helpers::extend_instance;
 
 use soroban_sdk::token;
-use soroban_sdk::{panic_with_error, vec, Address, Env, Vec};
+use soroban_sdk::{vec, Address, Env, Vec};
 
-use crate::errors::Error;
+use crate::errors::{fail, Error};
 use crate::storage::DataKey;
 use crate::types::{Circle, CircleStatus, GlobalConfig, MemberState};
 use crate::{ReputationClient, BPS_DENOMINATOR};
@@ -29,13 +30,31 @@ pub(crate) fn apply_fees(
     (protocol_fee, keeper_reward, after_keeper - protocol_fee)
 }
 
+/// When `cycle` of `circle` ends: `started_at + (cycle + 1) * period_secs`,
+/// checked. A period large enough to overflow `u64` fails with
+/// `Error::Overflow` instead of an unstructured arithmetic panic.
+pub fn cycle_deadline(env: &Env, circle_id: u32, circle: &Circle, cycle: u32) -> u64 {
+    (u64::from(cycle) + 1)
+        .checked_mul(circle.period_secs)
+        .and_then(|span| circle.started_at.checked_add(span))
+        .unwrap_or_else(|| {
+            fail(
+                env,
+                Error::Overflow,
+                "cycle_deadline",
+                Some(circle_id),
+                None,
+            )
+        })
+}
+
 /// Whether the current cycle of an `Active` circle may be settled now: every
 /// active member has paid, or the cycle deadline plus the circle's grace
 /// period has passed. This is the one rule both `settle_cycle` and
 /// `settle_if_due` apply.
 pub fn cycle_is_due(env: &Env, circle_id: u32, circle: &Circle) -> bool {
     let cycle = circle.current_cycle;
-    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+    let deadline = cycle_deadline(env, circle_id, circle, cycle);
     // Missed contributions get the configured grace period before they can
     // be slashed.
     if env.ledger().timestamp() > deadline.saturating_add(circle.grace_secs) {
@@ -124,10 +143,16 @@ fn refund_prepaid(
 pub fn settle_cycle(env: Env, circle_id: u32, keeper: Address) {
     let circle = crate::storage::read_circle(&env, circle_id);
     if circle.status != CircleStatus::Active {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "settle_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     if !cycle_is_due(&env, circle_id, &circle) {
-        panic_with_error!(&env, Error::NotDue);
+        fail(&env, Error::NotDue, "settle_cycle", Some(circle_id), None);
     }
     settle_due_cycle(env, circle_id, circle, keeper);
 }
@@ -158,9 +183,16 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // all entry points of this contract.
     let guard_key = DataKey::Settling(circle_id);
     if env.storage().instance().has(&guard_key) {
-        panic_with_error!(&env, Error::Reentrant);
+        fail(
+            &env,
+            Error::Reentrant,
+            "settle_due_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     env.storage().instance().set(&guard_key, &true);
+    extend_instance(&env);
 
     let members = crate::storage::read_members(&env, circle_id);
     let cycle = circle.current_cycle;
@@ -196,7 +228,15 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         cached_states.push_back(st);
     }
     for (idx, m) in (0_u32..).zip(members.iter()) {
-        let mut st = cached_states.get(idx).unwrap();
+        let mut st = cached_states.get(idx).unwrap_or_else(|| {
+            fail(
+                &env,
+                Error::NotMember,
+                "settle_due_cycle",
+                Some(circle_id),
+                Some(&m),
+            )
+        });
         if !st.is_active() {
             continue;
         }
@@ -348,15 +388,23 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                     }
                 }
                 // A pot carried over from a force-skipped cycle (#224) is
-                // split equally among the slashed members here; with no
-                // payers and no slashes there is nobody left to refund it
-                // to (the skipped cycle's payers are not tracked) and it
-                // stays in the contract.
+                // split equally among the slashed members here. With no
+                // slashes either (e.g. a zero-deposit circle whose members
+                // all just defaulted), the skipped cycle's payers are not
+                // tracked, so fall back to splitting among all members —
+                // the same fallback `force_skip_cycle` uses — rather than
+                // stranding the carried pot in a Completed circle (#237).
                 let n_slashed = slashed_who.len();
-                if carried_pot > 0 && n_slashed > 0 {
-                    let share = carried_pot / (n_slashed as i128);
-                    let remainder = carried_pot - share * (n_slashed as i128);
-                    for (i, w) in (0_u32..).zip(slashed_who.iter()) {
+                if carried_pot > 0 {
+                    let targets: &Vec<Address> = if n_slashed > 0 {
+                        &slashed_who
+                    } else {
+                        &members
+                    };
+                    let n_targets = targets.len();
+                    let share = carried_pot / (n_targets as i128);
+                    let remainder = carried_pot - share * (n_targets as i128);
+                    for (i, w) in (0_u32..).zip(targets.iter()) {
                         let mut amount = share;
                         if i == 0 {
                             amount += remainder;
@@ -421,6 +469,10 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // edge), so it must not be paid again next cycle (#224).
     circle.carried_pot = 0;
     crate::storage::write_circle(&env, circle_id, &circle);
+    // The next cycle may be longer than a write's default lifetime (#23).
+    if circle.status == CircleStatus::Active {
+        crate::storage::bump_cycle(&env, circle_id, &circle, &members);
+    }
 
     // ── Clear re-entrancy guard ──────────────────────────────────────────────
     env.storage().instance().remove(&guard_key);
@@ -451,16 +503,29 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
 pub fn force_skip_cycle(env: Env, circle_id: u32) {
     let config: GlobalConfig = crate::storage::read_config(&env);
     config.admin.require_auth();
+    extend_instance(&env);
 
     let mut circle = crate::storage::read_circle(&env, circle_id);
     if circle.status != CircleStatus::Active {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "force_skip_cycle",
+            Some(circle_id),
+            None,
+        );
     }
     let now = env.ledger().timestamp();
     let cycle = circle.current_cycle;
-    let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+    let deadline = cycle_deadline(&env, circle_id, &circle, cycle);
     if now >= deadline {
-        panic_with_error!(&env, Error::BadStatus);
+        fail(
+            &env,
+            Error::BadStatus,
+            "force_skip_cycle",
+            Some(circle_id),
+            None,
+        );
     }
 
     let members = crate::storage::read_members(&env, circle_id);
@@ -568,6 +633,10 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
         apply_prepaid_for_cycle(&env, circle_id, &circle, &members, cycle + 1);
     }
     crate::storage::write_circle(&env, circle_id, &circle);
+    // The next cycle may be longer than a write's default lifetime (#23).
+    if circle.status == CircleStatus::Active {
+        crate::storage::bump_cycle(&env, circle_id, &circle, &members);
+    }
 }
 
 /// Report `members` to the `reputation` contract as completions, using the

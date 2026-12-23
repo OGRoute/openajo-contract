@@ -23,7 +23,7 @@ fn circle_with_slash(f: &Fixture, slash_bps: u32, deposit: i128) -> u32 {
         &CircleParams {
             deposit,
             slash_bps,
-            ..params(&f.token.address, 3)
+            ..params(&f.env, &f.token.address, 3)
         },
     );
     f.client.join(&id, b);
@@ -38,7 +38,7 @@ fn circle_with_lock(f: &Fixture, post_payout_lock_secs: u64) -> u32 {
         a,
         &CircleParams {
             post_payout_lock_secs,
-            ..params(&f.token.address, 3)
+            ..params(&f.env, &f.token.address, 3)
         },
     );
     f.client.join(&id, b);
@@ -148,7 +148,7 @@ fn slash_bps_above_the_cap_is_rejected() {
         &f.members[0],
         &CircleParams {
             slash_bps: MAX_SLASH_BPS + 1,
-            ..params(&f.token.address, 3)
+            ..params(&f.env, &f.token.address, 3)
         },
     ) {
         Ok(_) => panic!("a circle may not slash more than the contribution"),

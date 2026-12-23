@@ -53,6 +53,35 @@ here without a version bump.
 
 ### Fixed
 
+- `circle`: `cycle_deadline` returns `0` for a circle that is not `Active`. For an
+  `Open` circle `started_at` is `0`, so it used to return `period_secs`, a date in
+  1970 that clients showed as an already-passed deadline; a `Completed` circle
+  used to keep reporting its last cycle's deadline (#22).
+- `circle`: the `Circle`, `Members`, member and payout-order entries, and the
+  instance, are extended to cover at least one full cycle plus grace whenever
+  `contribute` or a settlement touches them, and every member's entry is extended
+  when the circle activates. Writes alone gave them about 30 days, so a circle with
+  a longer period could have entries archived while holding funds (#23).
+- `circle`: `join`, `contribute` (and `contribute_for`), `prepay_contribution`,
+  `settle_cycle`/`settle_if_due`, `force_skip_cycle`, `leave`, `cancel`,
+  `remove_member`, `expire`, `invite`, `set_invite_code` and
+  `update_circle_metadata` now extend the instance TTL. Only `initialize` and
+  `create_circle` did, so an idle contract could lose its config while circles ran
+  (#24).
+
+- **Interface change (error codes).** `circle`: new error `Overflow` (code 28), for
+  `prepay_contribution` when `contribution * cycles` does not fit, and for a
+  circle whose `size * period_secs` overflows a timestamp, which `create_circle*`
+  now refuses up front. Both used to be raw arithmetic panics with no error code
+  (#344). Existing codes are unchanged, so this is a patch-level addition:
+  `circle` and `reputation` move to 0.4.2 together.
+- Failures are structured and say where (#344). Every error is raised through
+  `errors::fail`, which logs the function, circle and address involved before
+  failing with the same error code as before; the log is compiled out of the
+  release build. The three `unwrap()`s in production code are gone, and a test fails
+  if an `unwrap`, `expect`, `panic!` or bare `panic_with_error!` returns. New
+  `release-with-logs` build profile; see
+  [Diagnosing a failed call](docs/building/build-and-test.md#diagnosing-a-failed-call).
 - **Interface change (storage layout).** `circle`: `Paid` flags moved from
   temporary to persistent storage, with a TTL derived from the cycle deadline and
   grace period (#17). Before, a flag could expire before a long cycle settled,
@@ -71,6 +100,34 @@ here without a version bump.
 
 ### Added
 
+- **Interface change (0.4.2).** `circle`: a `leave` event `(circle, leave)` with
+  data `(id, member)`, emitted when a member leaves an open circle (#25). Nothing
+  existing changes. `circle` and `reputation` are now `0.4.2`. The indexer in
+  `openajo-app` needs to handle it.
+
+- **Interface change (new functions, errors, events and storage).** `circle`: anchor deposits
+  for fiat on-ramps through SEP-24/SEP-31 anchors (#341): `set_anchor`, `is_anchor`,
+  `open_anchor_deposit`, `confirm_anchor_deposit`, `expire_anchor_deposit` and
+  `get_anchor_deposit`. The admin allows anchors; an anchor opens a pending deposit
+  with a timeout, and confirming it pulls one contribution from the anchor and credits
+  the member. Nothing is held while pending, so a timeout needs no refund. New errors
+  31 to 36 and events `anchor_set`, `anchor_open`, `anchor_conf`, `anchor_exp`. See
+  [Anchor deposits](docs/design/anchor-deposits.md).
+- **Interface change (new function, errors and event).** `circle`: `receive_transfer`
+  and the view `expected_contribution` (#342). `receive_transfer` is the call a wallet,
+  router or token wrapper makes instead of a bare `transfer`: it pulls exactly one
+  `contribution` of the circle's token from the sender, credits the named member
+  (default: the sender), and emits `contrib` plus a new `received` event. SEP-41
+  tokens never call a recipient, so the contract performs the transfer rather than
+  trusting a claim that one happened, and rejects the wrong token (`WrongToken`, 29)
+  or amount (`WrongAmount`, 30). Bare transfers to the circle are still not observed.
+- `circle` and `reputation`: every error now has a stable code lookup
+  (`Error::from_code`, `Error::code`) and a human-readable `Error::message`, with
+  `Error::ALL` listing the variants (#343). Tests fail if two errors share a code,
+  a variant is missing from `ALL`, or `docs/reference/errors.md` stops matching the
+  enums. No code changed, so no version bump. The error reference is now complete
+  (it listed 20 of 27 `circle` codes and 4 of 11 `reputation` codes) and says that the two
+  contracts number their errors independently.
 - Reputation 0.4.1 adds configurable recency weights and optional token staking
   with proportional slashing. Circle shares the version and keeps its existing
   reputation reader. See the [scoring rules](docs/design/reputation.md).

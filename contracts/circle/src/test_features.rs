@@ -83,6 +83,7 @@ fn total_fees_accumulate_across_settlements_and_reset_on_withdraw() {
             f.client.contribute(&id, m);
         }
         f.client.settle_cycle(&id, &f.members[0]);
+        crate::test_utils::assert_balance_invariant(&f, id);
         assert_eq!(f.client.get_total_fees_collected(), expected);
     }
     // Fees were streamed to the recipient as they accrued.
@@ -102,6 +103,7 @@ fn no_fee_configured_records_zero_total() {
         f.client.contribute(&id, m);
     }
     f.client.settle_cycle(&id, &f.members[0]);
+    crate::test_utils::assert_balance_invariant(&f, id);
     assert_eq!(f.client.get_total_fees_collected(), 0);
 }
 

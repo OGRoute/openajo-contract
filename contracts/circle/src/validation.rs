@@ -1,8 +1,8 @@
 //! Parameter validation helpers for the circle contract.
 
-use soroban_sdk::{panic_with_error, Bytes, Env};
+use soroban_sdk::{Address, Bytes, Env};
 
-use crate::errors::Error;
+use crate::errors::{fail, Error};
 use crate::types::{Circle, CircleStatus};
 use crate::{
     MAX_CIRCLE_DESCRIPTION_BYTES, MAX_CIRCLE_NAME_BYTES, MAX_CIRCLE_SIZE, MIN_PERIOD_SECS,
@@ -22,7 +22,21 @@ pub fn validate_create_params(
         || !(2..=MAX_CIRCLE_SIZE).contains(&size)
         || period_secs < MIN_PERIOD_SECS
     {
-        panic_with_error!(env, Error::BadParams);
+        fail(env, Error::BadParams, "validate_create_params", None, None);
+    }
+}
+
+/// Validate that a circle's whole schedule fits in a timestamp: `size`
+/// cycles of `period_secs`, counted from now. A period large enough to
+/// overflow is refused here, at creation, rather than failing later when a
+/// deadline is first computed.
+pub fn validate_cycle_span(size: u32, period_secs: u64, env: &Env) {
+    let fits = u64::from(size)
+        .checked_mul(period_secs)
+        .and_then(|span| span.checked_add(env.ledger().timestamp()))
+        .is_some();
+    if !fits {
+        fail(env, Error::Overflow, "validate_cycle_span", None, None);
     }
 }
 
@@ -30,91 +44,186 @@ pub fn validate_create_params(
 /// accepts any positive contribution.
 pub fn validate_min_contribution(contribution: i128, min_contribution: i128, env: &Env) {
     if contribution < min_contribution {
-        panic_with_error!(env, Error::BadParams);
+        fail(
+            env,
+            Error::BadParams,
+            "validate_min_contribution",
+            None,
+            None,
+        );
     }
 }
 
 /// Validate the byte-length limits for circle metadata.
 pub fn validate_circle_metadata(name: &Bytes, description: &Option<Bytes>, env: &Env) {
     if name.len() > MAX_CIRCLE_NAME_BYTES {
-        panic_with_error!(env, Error::BadParams);
+        fail(
+            env,
+            Error::BadParams,
+            "validate_circle_metadata",
+            None,
+            None,
+        );
     }
     let name_buffer = name.to_buffer::<{ MAX_CIRCLE_NAME_BYTES as usize }>();
     if core::str::from_utf8(name_buffer.as_slice()).is_err() {
-        panic_with_error!(env, Error::BadParams);
+        fail(
+            env,
+            Error::BadParams,
+            "validate_circle_metadata",
+            None,
+            None,
+        );
     }
 
     if let Some(value) = description {
         if value.len() > MAX_CIRCLE_DESCRIPTION_BYTES {
-            panic_with_error!(env, Error::BadParams);
+            fail(
+                env,
+                Error::BadParams,
+                "validate_circle_metadata",
+                None,
+                None,
+            );
         }
         let description_buffer = value.to_buffer::<{ MAX_CIRCLE_DESCRIPTION_BYTES as usize }>();
         if core::str::from_utf8(description_buffer.as_slice()).is_err() {
-            panic_with_error!(env, Error::BadParams);
+            fail(
+                env,
+                Error::BadParams,
+                "validate_circle_metadata",
+                None,
+                None,
+            );
         }
     }
 }
 
 /// Validate that a circle is in Open status.
-pub fn validate_circle_open(circle: &Circle, env: &Env) {
+pub fn validate_circle_open(circle: &Circle, circle_id: u32, env: &Env) {
     if circle.status != CircleStatus::Open {
-        panic_with_error!(env, Error::BadStatus);
+        fail(
+            env,
+            Error::BadStatus,
+            "validate_circle_open",
+            Some(circle_id),
+            None,
+        );
     }
 }
 
 /// Validate that a circle is in Active status.
-pub fn validate_circle_active(circle: &Circle, env: &Env) {
+pub fn validate_circle_active(circle: &Circle, circle_id: u32, env: &Env) {
     if circle.status != CircleStatus::Active {
-        panic_with_error!(env, Error::BadStatus);
+        fail(
+            env,
+            Error::BadStatus,
+            "validate_circle_active",
+            Some(circle_id),
+            None,
+        );
     }
 }
 
 /// Validate that the caller is the circle creator.
-pub fn validate_is_creator(circle: &Circle, caller: &soroban_sdk::Address, env: &Env) {
+pub fn validate_is_creator(circle: &Circle, circle_id: u32, caller: &Address, env: &Env) {
     if *caller != circle.creator {
-        panic_with_error!(env, Error::NotCreator);
+        fail(
+            env,
+            Error::NotCreator,
+            "validate_is_creator",
+            Some(circle_id),
+            Some(caller),
+        );
     }
 }
 
 /// Validate that the caller is not the circle creator.
-pub fn validate_not_creator(circle: &Circle, caller: &soroban_sdk::Address, env: &Env) {
+pub fn validate_not_creator(circle: &Circle, circle_id: u32, caller: &Address, env: &Env) {
     if *caller == circle.creator {
-        panic_with_error!(env, Error::IsCreator);
+        fail(
+            env,
+            Error::IsCreator,
+            "validate_not_creator",
+            Some(circle_id),
+            Some(caller),
+        );
     }
 }
 
 /// Validate that a member is not already in the circle.
 pub fn validate_not_member(
-    members: &soroban_sdk::Vec<soroban_sdk::Address>,
-    member: &soroban_sdk::Address,
+    members: &soroban_sdk::Vec<Address>,
+    circle_id: u32,
+    member: &Address,
     env: &Env,
 ) {
     if members.contains(member) {
-        panic_with_error!(env, Error::AlreadyMember);
+        fail(
+            env,
+            Error::AlreadyMember,
+            "validate_not_member",
+            Some(circle_id),
+            Some(member),
+        );
     }
 }
 
 /// Validate that the circle is not full.
-pub fn validate_not_full(members: &soroban_sdk::Vec<soroban_sdk::Address>, size: u32, env: &Env) {
+pub fn validate_not_full(
+    members: &soroban_sdk::Vec<Address>,
+    size: u32,
+    circle_id: u32,
+    env: &Env,
+) {
     if members.len() >= size {
-        panic_with_error!(env, Error::CircleFull);
+        fail(
+            env,
+            Error::CircleFull,
+            "validate_not_full",
+            Some(circle_id),
+            None,
+        );
     }
 }
 
 /// Validate that a member is still in the rotation: not defaulted and not
 /// exited.
-pub fn validate_active_member(state: &crate::types::MemberState, env: &Env) {
+pub fn validate_active_member(
+    state: &crate::types::MemberState,
+    circle_id: u32,
+    member: &Address,
+    env: &Env,
+) {
     if state.defaulted {
-        panic_with_error!(env, Error::Defaulted);
+        fail(
+            env,
+            Error::Defaulted,
+            "validate_active_member",
+            Some(circle_id),
+            Some(member),
+        );
     }
     if state.exited {
-        panic_with_error!(env, Error::Exited);
+        fail(
+            env,
+            Error::Exited,
+            "validate_active_member",
+            Some(circle_id),
+            Some(member),
+        );
     }
 }
 
 /// Validate that a member has not already paid for this cycle.
-pub fn validate_not_paid(paid: bool, env: &Env) {
+pub fn validate_not_paid(paid: bool, circle_id: u32, member: &Address, env: &Env) {
     if paid {
-        panic_with_error!(env, Error::AlreadyPaid);
+        fail(
+            env,
+            Error::AlreadyPaid,
+            "validate_not_paid",
+            Some(circle_id),
+            Some(member),
+        );
     }
 }
