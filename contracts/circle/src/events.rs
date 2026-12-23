@@ -26,6 +26,12 @@ pub struct CircleJoin {
     pub member: Address,
 }
 
+#[contractevent(topics = ["circle", "leave"], data_format = "vec")]
+pub struct CircleLeave {
+    pub id: u32,
+    pub member: Address,
+}
+
 #[contractevent(topics = ["circle", "remove"], data_format = "vec")]
 pub struct CircleRemove {
     pub id: u32,
@@ -258,6 +264,16 @@ pub fn create(env: &Env, id: u32, creator: &Address) {
 
 pub fn join(env: &Env, id: u32, member: &Address) {
     CircleJoin {
+        id,
+        member: member.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when a member leaves an `Open` circle and takes the deposit back.
+/// A sole creator leaving cancels the circle instead, which emits `cancel`.
+pub fn leave(env: &Env, id: u32, member: &Address) {
+    CircleLeave {
         id,
         member: member.clone(),
     }

@@ -136,7 +136,8 @@ while it is Open. Requires `creator` auth.
 
 ### `leave(circle_id, member)`
 
-A member leaves an `Open` circle and is refunded in full. Requires `member`
+A member leaves an `Open` circle and is refunded in full, and a `leave` event
+`(id, member)` is emitted so an indexer sees the departure. Requires `member`
 auth. The creator may leave only when they are the sole member, which cancels
 the circle exactly as `cancel` does (#37).
 
@@ -368,7 +369,7 @@ indexer.
 | `get_prepaid_cycles(circle_id, member) -> u32` | Future cycles already funded by `prepay_contribution` (#41). |
 | `get_member_contributed(circle_id, member) -> bool` | Whether the member paid in the current cycle; false for unknown circles or non-members. |
 | `get_payout_order(circle_id) -> Vec<Address>` | Full payout queue, including randomized or explicitly configured order; empty for unknown circles. |
-| `cycle_deadline(circle_id) -> u64` | Unix seconds by which the current cycle must settle. |
+| `cycle_deadline(circle_id) -> u64` | Unix seconds by which the current cycle must settle, or `0` when the circle is not `Active` (`Open`, `Completed` or `Cancelled`): no cycle is running, and an `Open` circle has no start time to count from. |
 | `total_circles() -> u32` | Count of circles ever created. Ids are `0 .. total-1`. |
 
 ## Types

@@ -1,6 +1,7 @@
 //! Settlement logic for the circle contract.
 
 use core::cmp::min;
+use ttl_helpers::extend_instance;
 
 use soroban_sdk::token;
 use soroban_sdk::{vec, Address, Env, Vec};
@@ -191,6 +192,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
         );
     }
     env.storage().instance().set(&guard_key, &true);
+    extend_instance(&env);
 
     let members = crate::storage::read_members(&env, circle_id);
     let cycle = circle.current_cycle;
@@ -451,6 +453,10 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     // edge), so it must not be paid again next cycle (#224).
     circle.carried_pot = 0;
     crate::storage::write_circle(&env, circle_id, &circle);
+    // The next cycle may be longer than a write's default lifetime (#23).
+    if circle.status == CircleStatus::Active {
+        crate::storage::bump_cycle(&env, circle_id, &circle, &members);
+    }
 
     // ── Clear re-entrancy guard ──────────────────────────────────────────────
     env.storage().instance().remove(&guard_key);
@@ -481,6 +487,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
 pub fn force_skip_cycle(env: Env, circle_id: u32) {
     let config: GlobalConfig = crate::storage::read_config(&env);
     config.admin.require_auth();
+    extend_instance(&env);
 
     let mut circle = crate::storage::read_circle(&env, circle_id);
     if circle.status != CircleStatus::Active {
@@ -605,4 +612,8 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
         apply_prepaid_for_cycle(&env, circle_id, &circle, &members, cycle + 1);
     }
     crate::storage::write_circle(&env, circle_id, &circle);
+    // The next cycle may be longer than a write's default lifetime (#23).
+    if circle.status == CircleStatus::Active {
+        crate::storage::bump_cycle(&env, circle_id, &circle, &members);
+    }
 }

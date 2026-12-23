@@ -46,6 +46,9 @@ fn every_circle_event_keeps_its_topics_and_data() {
         events::create(e, 7, &a)
     });
     check(e, &id, "join", (7u32, a.clone()), || events::join(e, 7, &a));
+    check(e, &id, "leave", (7u32, a.clone()), || {
+        events::leave(e, 7, &a)
+    });
     check(e, &id, "remove", (7u32, a.clone()), || {
         events::remove(e, 7, &a)
     });

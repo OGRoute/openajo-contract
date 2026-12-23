@@ -1,7 +1,7 @@
 //! Storage keys and helpers for the circle contract.
 
 use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
-use ttl_helpers::{extend_persistent, TTL_EXTEND};
+use ttl_helpers::{extend_persistent, TTL_EXTEND, TTL_THRESHOLD};
 
 use crate::errors::{fail, Error};
 use crate::types::{Circle, GlobalConfig, MemberState};
@@ -107,6 +107,54 @@ pub fn write_member(env: &Env, id: u32, member: &Address, state: &MemberState) {
 
 /// Assumed ledger close time, used to turn seconds into ledgers.
 const LEDGER_SECS: u64 = 5;
+
+/// Keep a circle usable across at least one full cycle (period plus grace).
+///
+/// Writes alone give an entry `TTL_EXTEND` (~30 days), and `contribute`
+/// writes neither the circle nor its members, so a long-period circle could
+/// have entries archived while it holds funds. This extends the `Circle` and
+/// `Members` entries, and the instance, whenever fewer than one cycle plus
+/// `TTL_THRESHOLD` ledgers remain; above that it costs no rent. Capped at the
+/// network maximum.
+pub fn bump_circle(env: &Env, id: u32, circle: &Circle) {
+    let (threshold, extend_to) = cycle_ttl(env, circle);
+    env.storage().instance().extend_ttl(threshold, extend_to);
+    let persistent = env.storage().persistent();
+    persistent.extend_ttl(&DataKey::Circle(id), threshold, extend_to);
+    persistent.extend_ttl(&DataKey::Members(id), threshold, extend_to);
+    let order = DataKey::PayoutOrder(id);
+    if persistent.has(&order) {
+        persistent.extend_ttl(&order, threshold, extend_to);
+    }
+}
+
+/// [`bump_circle`] for one member's entry, which must exist.
+pub fn bump_member(env: &Env, id: u32, member: &Address, circle: &Circle) {
+    let (threshold, extend_to) = cycle_ttl(env, circle);
+    env.storage().persistent().extend_ttl(
+        &DataKey::Member(id, member.clone()),
+        threshold,
+        extend_to,
+    );
+}
+
+/// [`bump_circle`] plus every member's entry: for the moments a whole cycle
+/// starts (activation, settlement), when members who never call anything must
+/// still be live at the next settlement.
+pub fn bump_cycle(env: &Env, id: u32, circle: &Circle, members: &Vec<Address>) {
+    bump_circle(env, id, circle);
+    for m in members.iter() {
+        bump_member(env, id, &m, circle);
+    }
+}
+
+/// `(threshold, extend_to)` in ledgers for this circle's cycle length.
+fn cycle_ttl(env: &Env, circle: &Circle) -> (u32, u32) {
+    let cycle = circle.period_secs.saturating_add(circle.grace_secs) / LEDGER_SECS;
+    let max = u64::from(env.storage().max_ttl());
+    let capped = |margin: u32| cycle.saturating_add(u64::from(margin)).min(max) as u32;
+    (capped(TTL_THRESHOLD), capped(TTL_EXTEND))
+}
 
 /// Record that `member` has paid for `cycle` (#17).
 ///

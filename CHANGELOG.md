@@ -23,6 +23,22 @@ here without a version bump.
 
 ### Fixed
 
+- `circle`: `cycle_deadline` returns `0` for a circle that is not `Active`. For an
+  `Open` circle `started_at` is `0`, so it used to return `period_secs`, a date in
+  1970 that clients showed as an already-passed deadline; a `Completed` circle
+  used to keep reporting its last cycle's deadline (#22).
+- `circle`: the `Circle`, `Members`, member and payout-order entries, and the
+  instance, are extended to cover at least one full cycle plus grace whenever
+  `contribute` or a settlement touches them, and every member's entry is extended
+  when the circle activates. Writes alone gave them about 30 days, so a circle with
+  a longer period could have entries archived while holding funds (#23).
+- `circle`: `join`, `contribute` (and `contribute_for`), `prepay_contribution`,
+  `settle_cycle`/`settle_if_due`, `force_skip_cycle`, `leave`, `cancel`,
+  `remove_member`, `expire`, `invite`, `set_invite_code` and
+  `update_circle_metadata` now extend the instance TTL. Only `initialize` and
+  `create_circle` did, so an idle contract could lose its config while circles ran
+  (#24).
+
 - **Interface change (error codes).** `circle`: new error `Overflow` (code 28), for
   `prepay_contribution` when `contribution * cycles` does not fit, and for a
   circle whose `size * period_secs` overflows a timestamp, which `create_circle*`
@@ -53,6 +69,11 @@ here without a version bump.
   now also appear in the contract spec.
 
 ### Added
+
+- **Interface change (0.4.2).** `circle`: a `leave` event `(circle, leave)` with
+  data `(id, member)`, emitted when a member leaves an open circle (#25). Nothing
+  existing changes. `circle` and `reputation` are now `0.4.2`. The indexer in
+  `openajo-app` needs to handle it.
 
 - **Interface change (new functions, errors, events and storage).** `circle`: anchor deposits
   for fiat on-ramps through SEP-24/SEP-31 anchors (#341): `set_anchor`, `is_anchor`,
