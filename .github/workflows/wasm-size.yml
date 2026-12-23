@@ -45,7 +45,7 @@ jobs:
           python3 scripts/ci/wasm_size.py measure "$RUNNER_TEMP/base/target/wasm32v1-none/release" "$RUNNER_TEMP/sizes/base.json"
           python3 scripts/ci/wasm_size.py report "$RUNNER_TEMP/sizes/base.json" "$RUNNER_TEMP/sizes/head.json" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wasm-size
           path: ${{ runner.temp }}/sizes
