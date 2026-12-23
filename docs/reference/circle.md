@@ -19,6 +19,34 @@ that contract, so storing a zero address would only fail mid-settlement.
 Deploy wiring calls this immediately after deployment — see
 [Deploy to testnet](../building/deploy.md).
 
+### `set_open_circle_cap(cap)`, `set_fee(fee_bps, fee_recipient)`, `set_min_contribution(amount)`
+
+Admin-only setters. Each requires `config.admin` auth and takes effect on new
+circles and future settlements. `set_fee` reverts `FeeTooHigh` above
+`MAX_FEE_BPS`; `set_min_contribution` reverts `BadParams` for a negative amount.
+
+### `propose_admin(admin, new_admin)`
+
+Admin only: starts a two-step handover. Requires `admin` auth and
+`admin == config.admin`, else `NotAdmin`. Stores `new_admin` in the pending-admin
+slot and emits `propose_admin` with `new_admin`. The stored admin does not change
+until acceptance.
+
+### `accept_admin(new_admin)`
+
+Proposed admin only: completes the handover. Requires `new_admin` auth; reverts
+`NotPendingAdmin` if there is no pending proposal or the caller is not the
+proposed address. Sets `config.admin = new_admin`, clears the pending entry and
+emits `accept_admin` with `new_admin`.
+
+### `upgrade(admin, new_wasm_hash)`
+
+Admin only: replaces this contract's Wasm in place without moving escrowed
+funds. Requires `admin` auth and `admin == config.admin`, else `NotAdmin`. The
+hash must already be uploaded. Emits `upgrade` with `new_wasm_hash` and applies
+the new code when the call succeeds. See [upgrades](../design/upgrades.md) for
+the policy and operator procedure.
+
 ### `set_paused(paused: bool)` and `is_paused() -> bool` (#34)
 
 Admin-only emergency stop for new funds. While paused, `create_circle*`,
@@ -345,6 +373,9 @@ sub-invocations under the signer's entry.
 | `settle_if_due(circle_id, keeper)` | nobody — permissionless | none; the invoker only pays the fee |
 | `set_open_circle_cap(cap)` | `config.admin` | `[admin, { contract_fn { this, `set_open_circle_cap`, [cap] } }]` |
 | `set_min_contribution(amount)` | `config.admin` | `[admin, { contract_fn { this, `set_min_contribution`, [amount] } }]` |
+| `propose_admin(admin, new_admin)` | `admin` (must equal `config.admin`) | `[admin, { contract_fn { this, `propose_admin`, [admin, new_admin] } }]` |
+| `accept_admin(new_admin)` | `new_admin` (must be the pending admin) | `[new_admin, { contract_fn { this, `accept_admin`, [new_admin] } }]` |
+| `upgrade(admin, new_wasm_hash)` | `admin` (must equal `config.admin`) | `[admin, { contract_fn { this, `upgrade`, [admin, new_wasm_hash] } }]` |
 | `get_*` views | none — read-only simulations | none |
 
 `settle_cycle` also invokes `reputation::report_completion` /

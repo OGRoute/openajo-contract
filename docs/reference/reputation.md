@@ -18,6 +18,9 @@ allow-list check below that keeps unauthorized reporters out.
 | --- | --- | --- |
 | `initialize(admin)` | nobody — open to anyone | none |
 | `set_reporter(admin, reporter, allowed)` | `admin` | `admin` must equal the stored admin, else `NotAdmin` |
+| `propose_admin(admin, new_admin)` | `admin` | `admin` must equal the stored admin, else `NotAdmin` |
+| `accept_admin(new_admin)` | `new_admin` | `new_admin` must be the pending admin, else `NotPendingAdmin` |
+| `upgrade(admin, new_wasm_hash)` | `admin` | `admin` must equal the stored admin, else `NotAdmin` |
 | `report_completion(reporter, member, context)` | `reporter` | `reporter` must be allow-listed, else `NotReporter` |
 | `report_default(reporter, member, context)` | `reporter` | same allow-list check |
 | `get_reputation(member)` | none — read-only simulation | none |
@@ -36,6 +39,28 @@ allow-list. Requires `admin` auth; reverts `NotAdmin` otherwise.
 
 At deploy time this is called once to authorize the `circle` contract as a
 reporter. It can be called again at any point to revoke that authorization.
+
+### `propose_admin(admin, new_admin)`
+
+Starts a two-step admin handover. Requires `admin` auth and `admin == stored
+admin` (`NotAdmin` otherwise). Stores `new_admin` as `PendingAdmin` in instance
+storage and emits `propose_admin` with `new_admin`. The stored admin does not
+change until acceptance.
+
+### `accept_admin(new_admin)`
+
+Completes the handover. Requires `new_admin` auth and a matching pending
+proposal (`NotPendingAdmin` otherwise). Stores `new_admin` as `Admin`, clears
+the pending entry and emits `accept_admin` with `new_admin`. The old admin loses
+access immediately.
+
+### `upgrade(admin, new_wasm_hash)`
+
+Replaces this contract's Wasm in place. Requires `admin` auth and
+`admin == stored admin` (`NotAdmin` otherwise; `NotInitialized` before setup).
+The hash must already be uploaded. Emits `upgrade` with `new_wasm_hash` and
+applies the new code when the call succeeds. Persistent records stay in place.
+See [upgrades](../design/upgrades.md) for the policy and operator procedure.
 
 ## Reporting (allow-listed reporters only)
 

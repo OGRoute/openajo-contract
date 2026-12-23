@@ -11,6 +11,8 @@ use crate::types::{Circle, GlobalConfig, MemberState};
 pub enum DataKey {
     /// GlobalConfig — instance storage.
     Config,
+    /// Proposed next admin awaiting acceptance — instance storage.
+    PendingAdmin,
     /// u32 total circles ever created — instance storage.
     Count,
     /// Circle by id — persistent storage.

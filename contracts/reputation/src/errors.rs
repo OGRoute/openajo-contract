@@ -28,11 +28,14 @@ pub enum Error {
     StakeConfigured = 10,
     /// Raised by `unstake` while the member's stake is still locked.
     StakeLocked = 11,
+    /// Raised by `accept_admin` when there is no pending admin or when the
+    /// caller is not the proposed admin (#33).
+    NotPendingAdmin = 12,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here.
-    pub const ALL: [Error; 11] = [
+    pub const ALL: [Error; 12] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotAdmin,
@@ -44,6 +47,7 @@ impl Error {
         Error::StakingDisabled,
         Error::StakeConfigured,
         Error::StakeLocked,
+        Error::NotPendingAdmin,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -73,6 +77,9 @@ impl Error {
             Error::StakingDisabled => "staking has not been configured",
             Error::StakeConfigured => "staking is already configured",
             Error::StakeLocked => "the stake is still locked",
+            Error::NotPendingAdmin => {
+                "there is no pending admin, or the caller is not the proposed admin"
+            }
         }
     }
 }

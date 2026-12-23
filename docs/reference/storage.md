@@ -8,7 +8,8 @@ data must outlive the ledger's automatic expiry.
 
 ```rust
 enum DataKey {
-    Config,                     // instance   — GlobalConfig (admin, reputation)
+    Config,                     // instance   — GlobalConfig (admin, reputation, fees, caps)
+    PendingAdmin,               // instance   — proposed next admin (two-step transfer)
     Count,                      // instance   — u32, total circles ever created
     Circle(u32),                // persistent — one Circle record
     Members(u32),               // persistent — Vec<Address> in join order
@@ -47,9 +48,12 @@ Settlement and `force_skip_cycle` delete the flags, so they do not accumulate.
 
 ```rust
 enum DataKey {
-    Admin,               // instance   — the allow-list manager
-    Reporter(Address),   // persistent — bool, is this contract a reporter
-    Rep(Address),        // persistent — a member's permanent record
+    Admin,                 // instance   — the allow-list manager
+    PendingAdmin,          // instance   — proposed next admin (two-step transfer)
+    RecordTtl,             // instance   — optional u32 TTL override
+    Reporter(Address),     // persistent — bool, is this contract a reporter
+    Rep(Address),          // persistent — legacy member record
+    RepV2(Address),        // persistent — a member's permanent record
 }
 ```
 

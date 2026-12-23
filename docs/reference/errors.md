@@ -73,6 +73,8 @@ a published code breaks every consumer (see below).
 | 34 | `AnchorDepositClosed` | The anchor deposit is no longer pending: it was already confirmed or expired (#341) |
 | 35 | `AnchorDepositExpired` | `confirm_anchor_deposit` after the deposit's timeout (#341) |
 | 36 | `AnchorDepositNotExpired` | `expire_anchor_deposit` before the deposit's timeout has passed (#341) |
+| 37 | `NotAdmin` | The `admin` argument to `upgrade` or `propose_admin` is not the stored admin (#30, #32) |
+| 38 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller (#32) |
 
 ## `reputation`
 
@@ -80,7 +82,7 @@ a published code breaks every consumer (see below).
 | --- | --- | --- |
 | 1 | `NotInitialized` | A call is made before `initialize` |
 | 2 | `AlreadyInitialized` | `initialize` is called a second time |
-| 3 | `NotAdmin` | A non-admin called `set_reporter` |
+| 3 | `NotAdmin` | A non-admin called `set_reporter`, `upgrade`, `propose_admin` or `correct` |
 | 4 | `NotReporter` | A non-allow-listed contract tried to report |
 | 5 | `BatchTooLarge` | `get_reputations` was given more than `MAX_BATCH` (50) members |
 | 6 | `NotContractAddress` | `set_reporter` was given a plain account instead of a contract |
@@ -89,6 +91,7 @@ a published code breaks every consumer (see below).
 | 9 | `StakingDisabled` | `stake` or `unstake` before `configure_staking` |
 | 10 | `StakeConfigured` | `configure_staking` after staking is already configured |
 | 11 | `StakeLocked` | `unstake` while the member's stake is still locked |
+| 12 | `NotPendingAdmin` | `accept_admin` has no matching pending proposal for the caller (#32) |
 
 ## A note for contributors
 

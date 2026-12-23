@@ -89,12 +89,18 @@ pub enum Error {
     AnchorDepositExpired = 35,
     /// `expire_anchor_deposit` before the deposit's timeout has passed (#341).
     AnchorDepositNotExpired = 36,
+    /// Raised by admin-only functions taking an `admin` argument (`upgrade`,
+    /// `propose_admin`) when it does not match the stored admin (#30, #32).
+    NotAdmin = 37,
+    /// Raised by `accept_admin` when there is no pending admin or when the
+    /// caller is not the proposed admin (#32).
+    NotPendingAdmin = 38,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here,
     /// so this is the list the code table and the SDK are checked against.
-    pub const ALL: [Error; 36] = [
+    pub const ALL: [Error; 38] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotFound,
@@ -131,6 +137,8 @@ impl Error {
         Error::AnchorDepositClosed,
         Error::AnchorDepositExpired,
         Error::AnchorDepositNotExpired,
+        Error::NotAdmin,
+        Error::NotPendingAdmin,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -183,6 +191,10 @@ impl Error {
             Error::AnchorDepositClosed => "the anchor deposit is no longer pending",
             Error::AnchorDepositExpired => "the anchor deposit has timed out",
             Error::AnchorDepositNotExpired => "the anchor deposit has not timed out yet",
+            Error::NotAdmin => "the admin argument does not match the stored admin",
+            Error::NotPendingAdmin => {
+                "there is no pending admin, or the caller is not the proposed admin"
+            }
         }
     }
 }

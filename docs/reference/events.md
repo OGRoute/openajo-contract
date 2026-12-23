@@ -58,6 +58,9 @@ Topic namespace: `circle`.
 | `expire` | `id: u32` | An unfilled circle is expired after its join deadline; the cancel events follow (#35) |
 | `creator` | `(id: u32, from: Address, to: Address)` | The creator role of an open circle is transferred (#36) |
 | `paused` | `paused: bool` | The admin pauses or unpauses new funds (#34) |
+| `upgrade` | `new_wasm_hash: BytesN<32>` | The admin replaces the contract Wasm |
+| `propose_admin` | `new_admin: Address` | The admin proposes a new admin |
+| `accept_admin` | `new_admin: Address` | The proposed admin accepts the transfer |
 
 Note that `start`, `complete`, and `cancel` publish a bare `u32`, not a tuple —
 they carry only the circle id. The others publish tuples.
@@ -71,6 +74,10 @@ Topic namespace: `rep`.
 | `init` | `admin: Address` (bare value) | The contract is initialized |
 | `complete` | `(member: Address, context: u64)` | A completion is recorded |
 | `default` | `(member: Address, context: u64)` | A default is recorded |
+| `correct` | `(member, before, after, reason_hash)` | The admin corrects a record |
+| `upgrade` | `new_wasm_hash: BytesN<32>` | The admin replaces the contract Wasm |
+| `propose_admin` | `new_admin: Address` | The admin proposes a new admin |
+| `accept_admin` | `new_admin: Address` | The proposed admin accepts the transfer |
 
 `context` is the reporting circle's id (`0` when a reporter has no circle
 context). It lets the indexer attribute an outcome to a circle without changing

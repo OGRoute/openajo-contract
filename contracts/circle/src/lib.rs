@@ -218,6 +218,63 @@ impl CircleContract {
         events::init(&env, &admin, &reputation);
     }
 
+    /// Admin only: replace this contract's Wasm with `new_wasm_hash` (#30).
+    ///
+    /// `admin` must sign and match `config.admin`, otherwise the call panics
+    /// with `NotAdmin`. The hash must already be uploaded to the ledger. Emits
+    /// an `upgrade` event with the new hash. The swap takes effect after this
+    /// invocation returns successfully; storage (circles, deposits, config)
+    /// stays in place. See `docs/design/upgrades.md` for the upgrade policy.
+    #[allow(deprecated)]
+    pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) {
+        admin.require_auth();
+        let config: GlobalConfig = storage::read_config(&env);
+        if config.admin != admin {
+            fail(&env, Error::NotAdmin, "upgrade", None, None);
+        }
+        events::upgrade(&env, &new_wasm_hash);
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+    }
+
+    /// Admin only: propose `new_admin` as the next admin (#32). Requires
+    /// `admin` auth and `admin == config.admin` (`NotAdmin` otherwise). Emits
+    /// a `propose_admin` event. The stored admin does not change until
+    /// `new_admin` calls [`Self::accept_admin`].
+    pub fn propose_admin(env: Env, admin: Address, new_admin: Address) {
+        admin.require_auth();
+        let config: GlobalConfig = storage::read_config(&env);
+        if config.admin != admin {
+            fail(&env, Error::NotAdmin, "propose_admin", None, None);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+        extend_instance(&env);
+        events::admin_proposed(&env, &new_admin);
+    }
+
+    /// Proposed admin only: accept the admin transfer and become the stored
+    /// admin (#32). Requires `new_admin` auth and a matching pending proposal
+    /// (`NotPendingAdmin` otherwise). Clears the proposal, updates
+    /// `config.admin`, and emits an `accept_admin` event.
+    pub fn accept_admin(env: Env, new_admin: Address) {
+        new_admin.require_auth();
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .unwrap_or_else(|| fail(&env, Error::NotPendingAdmin, "accept_admin", None, None));
+        if pending != new_admin {
+            fail(&env, Error::NotPendingAdmin, "accept_admin", None, None);
+        }
+        let mut config: GlobalConfig = storage::read_config(&env);
+        config.admin = new_admin.clone();
+        env.storage().instance().set(&DataKey::Config, &config);
+        env.storage().instance().remove(&DataKey::PendingAdmin);
+        extend_instance(&env);
+        events::admin_accepted(&env, &new_admin);
+    }
+
     /// Admin only: sets the cap on the number of `Open` circles a single creator
     /// may have at once. `u32::MAX` means no cap (the initialization default).
     /// Requires `config.admin` auth.
@@ -2195,6 +2252,8 @@ mod test_accounting;
 mod test_reputation;
 
 mod test_cost;
+
+mod test_admin_upgrade;
 
 mod test_views;
 

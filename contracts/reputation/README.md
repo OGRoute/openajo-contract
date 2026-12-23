@@ -32,7 +32,40 @@ Sets up the instance. Works once. Auth: none.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `admin` | `Address` | Manages the reporter allow-list and may correct records |
+| `admin` | `Address` | Manages the reporter allow-list, may correct records, transfer admin and upgrade the contract |
+
+#### `propose_admin(admin, new_admin)`
+
+Starts a two-step admin handover. Auth: `admin`, which must be the stored admin.
+Stores `new_admin` as the pending admin and emits `propose_admin`. The stored
+admin does not change until `new_admin` accepts.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | Must be and sign as the stored admin |
+| `new_admin` | `Address` | Proposed next admin |
+
+#### `accept_admin(new_admin)`
+
+Completes a handover. Auth: `new_admin`, which must match the pending proposal
+(else `NotPendingAdmin`). Updates the stored admin, clears the pending entry and
+emits `accept_admin`.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `new_admin` | `Address` | The proposed admin, signing to accept |
+
+#### `upgrade(admin, new_wasm_hash)`
+
+Replaces the contract's Wasm in place. Auth: `admin`, which must be the stored
+admin (else `NotAdmin`). The hash must already be uploaded. Emits `upgrade` with
+the hash. Persistent records stay in place. See
+[upgrades](../../docs/design/upgrades.md).
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `admin` | `Address` | Must be and sign as the stored admin |
+| `new_wasm_hash` | `BytesN<32>` | Hash of the uploaded replacement Wasm |
 
 #### `set_reporter(admin, reporter, allowed)`
 
@@ -111,6 +144,7 @@ Keys are the variants of `DataKey` in [`src/types.rs`](src/types.rs).
 | Key | Storage | Value | Purpose |
 | --- | --- | --- | --- |
 | `Admin` | instance | `Address` | The admin |
+| `PendingAdmin` | instance | `Address` | Proposed next admin |
 | `Reporter(address)` | persistent | `bool` | Whether the contract may report |
 | `RepV2(address)` | persistent | `Reputation` | A member's record |
 | `Rep(address)` | persistent | `ReputationV1` | Old record without timestamps; copied to `RepV2` on first read and no longer written |
@@ -133,6 +167,9 @@ changing one is a breaking change.
 | `complete` | `(member, context)` | A completed circle is recorded |
 | `default` | `(member, context)` | A default is recorded |
 | `correct` | `(member, before, after, reason_hash)` | The admin corrects a record |
+| `upgrade` | `new_wasm_hash` | The admin replaces the contract Wasm |
+| `propose_admin` | `new_admin` | The admin proposes a new admin |
+| `accept_admin` | `new_admin` | The proposed admin accepts the transfer |
 
 ## Known limitations
 
@@ -146,16 +183,14 @@ The contract is unaudited and deployed to testnet only. See
 - **Reporters are fully trusted.** An allowed reporter can record an outcome for
   any address. The contract does not check that the circle exists.
 - **The admin is fully trusted.** The admin can overwrite any record with
-  `correct`, and cannot be replaced
-  ([#33](https://github.com/OGRoute/openajo-contract/issues/33)).
+  `correct`, transfer admin and upgrade the contract. Put the admin key behind
+  a multisig or account-level timelock.
 - **`score` is a plain ratio.** It ignores the size and age of circles, and gives
   `0` both to a new member and to one who has only defaulted. Use
   `get_reputation` to tell them apart.
 - **Only totals are stored.** Individual outcomes are available from events, not
   from the contract
   ([#226](https://github.com/OGRoute/openajo-contract/issues/226)).
-- **There is no upgrade function**
-  ([#31](https://github.com/OGRoute/openajo-contract/issues/31)).
 - **Anyone can call `initialize` first.** Deploy and initialize together, and
   check the `init` event.
 

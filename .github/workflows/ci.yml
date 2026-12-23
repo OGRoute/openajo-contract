@@ -56,6 +56,9 @@ jobs:
       CIRCLE_WASM_BUDGET: "87552"
       # Weighted outcomes and token staking (#351, #352) measured 16162
       # bytes with stellar contract build. Keep about 15% headroom.
+      # Raised for admin-gated upgrade + two-step admin transfer (#30-#33),
+      # which add `deploy_self` and the pending-admin flow: reputation measured
+      # 20020 bytes. Keep about 15% headroom.
       # Raised for batch outcome reporting and per-outcome history
       # (#225, #226): reputation measured 22969 bytes. Keep about 15% headroom.
       REPUTATION_WASM_BUDGET: "26880"

@@ -251,6 +251,21 @@ pub struct CircleFeesWithdrawn {
     pub amount: i128,
 }
 
+#[contractevent(topics = ["circle", "upgrade"], data_format = "single-value")]
+pub struct CircleUpgrade {
+    pub new_wasm_hash: BytesN<32>,
+}
+
+#[contractevent(topics = ["circle", "propose_admin"], data_format = "single-value")]
+pub struct CircleAdminProposed {
+    pub new_admin: Address,
+}
+
+#[contractevent(topics = ["circle", "accept_admin"], data_format = "single-value")]
+pub struct CircleAdminAccepted {
+    pub new_admin: Address,
+}
+
 /// Emitted once when the contract is initialized, with the admin that took
 /// control and the reputation contract it reports to.
 pub fn init(env: &Env, admin: &Address, reputation: &Address) {
@@ -645,6 +660,33 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
     CircleFeesWithdrawn {
         recipient: recipient.clone(),
         amount,
+    }
+    .publish(env);
+}
+
+/// Emitted when the admin replaces the contract Wasm (#30). `new_wasm_hash`
+/// is the hash installed with `env.deployer().update_current_contract_wasm`.
+pub fn upgrade(env: &Env, new_wasm_hash: &BytesN<32>) {
+    CircleUpgrade {
+        new_wasm_hash: new_wasm_hash.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the current admin proposes a new admin (#32). The proposal
+/// takes effect only after `accept_admin` is called by `new_admin`.
+pub fn admin_proposed(env: &Env, new_admin: &Address) {
+    CircleAdminProposed {
+        new_admin: new_admin.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the proposed admin accepts the transfer and becomes the
+/// stored admin (#32).
+pub fn admin_accepted(env: &Env, new_admin: &Address) {
+    CircleAdminAccepted {
+        new_admin: new_admin.clone(),
     }
     .publish(env);
 }

@@ -19,7 +19,9 @@ mod events;
 mod types;
 
 use errors::{fail, Error};
-use soroban_sdk::{contract, contractimpl, token, Address, Bytes, Env, Executable, String, Vec};
+use soroban_sdk::{
+    contract, contractimpl, token, Address, Bytes, BytesN, Env, Executable, String, Vec,
+};
 use ttl_helpers::{extend_instance, extend_persistent, extend_persistent_long};
 use types::{DataKey, Outcome, Reputation, ReputationRecord, ReputationV1};
 
@@ -52,6 +54,70 @@ impl ReputationContract {
         env.storage().instance().set(&DataKey::Admin, &admin);
         extend_instance(&env);
         events::init(&env, &admin);
+    }
+
+    /// Admin only: replace this contract's Wasm with `new_wasm_hash` (#31).
+    ///
+    /// `admin` must sign and match the stored admin, otherwise the call panics
+    /// with `NotAdmin` (or `NotInitialized` before setup). The hash must
+    /// already be uploaded to the ledger. Emits an `upgrade` event with the
+    /// new hash. The swap takes effect after this invocation returns
+    /// successfully; persistent reputation records stay in place. See
+    /// `docs/design/upgrades.md` for the upgrade policy.
+    #[allow(deprecated)]
+    pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) {
+        admin.require_auth();
+        let stored: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "upgrade", None));
+        if stored != admin {
+            fail(&env, Error::NotAdmin, "upgrade", None);
+        }
+        events::upgrade(&env, &new_wasm_hash);
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+    }
+
+    /// Admin only: propose `new_admin` as the next admin (#33). Requires
+    /// `admin` auth and `admin == stored admin` (`NotAdmin` otherwise). Emits
+    /// a `propose_admin` event. The stored admin does not change until
+    /// `new_admin` calls [`Self::accept_admin`].
+    pub fn propose_admin(env: Env, admin: Address, new_admin: Address) {
+        admin.require_auth();
+        let stored: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "propose_admin", None));
+        if stored != admin {
+            fail(&env, Error::NotAdmin, "propose_admin", None);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+        extend_instance(&env);
+        events::admin_proposed(&env, &new_admin);
+    }
+
+    /// Proposed admin only: accept the admin transfer and become the stored
+    /// admin (#33). Requires `new_admin` auth and a matching pending proposal
+    /// (`NotPendingAdmin` otherwise). Clears the proposal, updates the stored
+    /// admin, and emits an `accept_admin` event.
+    pub fn accept_admin(env: Env, new_admin: Address) {
+        new_admin.require_auth();
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .unwrap_or_else(|| fail(&env, Error::NotPendingAdmin, "accept_admin", None));
+        if pending != new_admin {
+            fail(&env, Error::NotPendingAdmin, "accept_admin", None);
+        }
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        env.storage().instance().remove(&DataKey::PendingAdmin);
+        extend_instance(&env);
+        events::admin_accepted(&env, &new_admin);
     }
 
     /// Admin only: allow or revoke a contract address as an outcome reporter.

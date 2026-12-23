@@ -13,7 +13,7 @@ use soroban_sdk::{
         storage::Persistent as _, Address as _, AuthorizedFunction, AuthorizedInvocation, Events,
         Ledger,
     },
-    vec, Address, Bytes, Env, IntoVal, Symbol, Val, Vec,
+    vec, Address, Bytes, Env, IntoVal, String, Symbol, Val, Vec,
 };
 
 /// Circle id used as the report context in tests.
@@ -1299,4 +1299,195 @@ fn stake_is_locked_slashed_and_returned_to_member() {
     assert_eq!(token.balance(&rep.address), 0);
     assert_eq!(rep.reputation_view(&member).1, 0);
     assert_eq!(rep.get_score(&member), 0);
+}
+
+// ---- #31: admin-gated upgrade ---------------------------------------------
+
+mod v2 {
+    use crate::types::{DataKey, Reputation};
+    use soroban_sdk::{contract, contractimpl, Address, Env, String};
+
+    #[contract]
+    pub struct ReputationV2;
+
+    #[contractimpl]
+    impl ReputationV2 {
+        pub fn version(env: Env) -> String {
+            String::from_str(&env, "reputation-v2")
+        }
+
+        pub fn get_reputation(env: Env, member: Address) -> Reputation {
+            env.storage()
+                .persistent()
+                .get(&DataKey::RepV2(member))
+                .unwrap_or(Reputation {
+                    completed: 0,
+                    defaulted: 0,
+                    last_completed_at: None,
+                    last_defaulted_at: None,
+                })
+        }
+    }
+}
+
+#[test]
+fn upgrade_emits_event_and_keeps_records() {
+    let (env, client, admin) = setup();
+    let reporter = Address::generate(&env);
+    let member = Address::generate(&env);
+    client.set_reporter(&admin, &reporter, &true);
+    client.report_completion(&reporter, &member, &CTX);
+    let before = client.get_reputation(&member);
+
+    let new_wasm_hash = env.upload(v2::ReputationV2);
+    client.upgrade(&admin, &new_wasm_hash);
+
+    let topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        Symbol::new(&env, "upgrade").into_val(&env),
+    ];
+    let expected = vec![
+        &env,
+        (
+            client.address.clone(),
+            topics,
+            new_wasm_hash.clone().into_val(&env),
+        ),
+    ];
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        expected
+    );
+
+    // Calls now dispatch to the second Wasm, and the stored record survived.
+    let upgraded = v2::ReputationV2Client::new(&env, &client.address);
+    assert_eq!(upgraded.version(), String::from_str(&env, "reputation-v2"));
+    assert_eq!(upgraded.get_reputation(&member), before);
+}
+
+#[test]
+#[should_panic]
+fn non_admin_upgrade_panics() {
+    let (env, client, _) = setup();
+    let impostor = Address::generate(&env);
+    let new_wasm_hash = env.upload(v2::ReputationV2);
+
+    // mock_all_auths satisfies require_auth; the stored-admin check must reject.
+    client.upgrade(&impostor, &new_wasm_hash);
+}
+
+#[test]
+fn upgrade_without_admin_auth_fails() {
+    let (env, client, admin) = setup();
+    let new_wasm_hash = env.upload(v2::ReputationV2);
+    env.set_auths(&[]);
+
+    assert!(client.try_upgrade(&admin, &new_wasm_hash).is_err());
+}
+
+// ---- #33: two-step admin transfer -----------------------------------------
+
+#[test]
+fn propose_and_accept_admin_transfers_control() {
+    let (env, client, admin) = setup();
+    let new_admin = Address::generate(&env);
+
+    client.propose_admin(&admin, &new_admin);
+
+    let topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        Symbol::new(&env, "propose_admin").into_val(&env),
+    ];
+    let expected = vec![
+        &env,
+        (
+            client.address.clone(),
+            topics,
+            new_admin.clone().into_val(&env),
+        ),
+    ];
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        expected
+    );
+
+    // The old admin is still in control until acceptance.
+    assert_eq!(client.get_admin(), admin);
+
+    client.accept_admin(&new_admin);
+
+    let topics: Vec<Val> = vec![
+        &env,
+        symbol_short!("rep").into_val(&env),
+        Symbol::new(&env, "accept_admin").into_val(&env),
+    ];
+    let expected = vec![
+        &env,
+        (
+            client.address.clone(),
+            topics,
+            new_admin.clone().into_val(&env),
+        ),
+    ];
+    assert_eq!(
+        env.events().all().filter_by_contract(&client.address),
+        expected
+    );
+    assert_eq!(client.get_admin(), new_admin);
+
+    // The old admin no longer passes the stored-admin check.
+    assert_eq!(
+        client.try_propose_admin(&admin, &admin),
+        Err(Ok(Error::NotAdmin.into()))
+    );
+}
+
+#[test]
+#[should_panic]
+fn non_admin_propose_panics() {
+    let (env, client, _) = setup();
+    let impostor = Address::generate(&env);
+    let new_admin = Address::generate(&env);
+
+    client.propose_admin(&impostor, &new_admin);
+}
+
+#[test]
+fn accept_without_proposal_fails_not_pending() {
+    let (env, client, _) = setup();
+    let stranger = Address::generate(&env);
+
+    assert_eq!(
+        client.try_accept_admin(&stranger),
+        Err(Ok(Error::NotPendingAdmin.into()))
+    );
+}
+
+#[test]
+fn only_proposed_address_can_accept() {
+    let (env, client, admin) = setup();
+    let proposed = Address::generate(&env);
+    let other = Address::generate(&env);
+
+    client.propose_admin(&admin, &proposed);
+    assert_eq!(
+        client.try_accept_admin(&other),
+        Err(Ok(Error::NotPendingAdmin.into()))
+    );
+    assert_eq!(client.get_admin(), admin);
+
+    client.accept_admin(&proposed);
+    assert_eq!(client.get_admin(), proposed);
+}
+
+#[test]
+fn accept_without_auth_fails() {
+    let (env, client, admin) = setup();
+    let proposed = Address::generate(&env);
+    client.propose_admin(&admin, &proposed);
+    env.set_auths(&[]);
+
+    assert!(client.try_accept_admin(&proposed).is_err());
 }
