@@ -67,7 +67,9 @@ fn payers_are_not_slashed_after_the_minimum_temporary_ttl_has_passed() {
 
 #[test]
 fn paid_flag_lifetime_follows_the_period_and_is_capped_at_the_network_maximum() {
-    for period in [WEEK, 60 * 24 * 60 * 60, 3_650 * 24 * 60 * 60] {
+    // The longest period a circle may have (#21) still outruns the network's
+    // maximum entry TTL, so the cap below is exercised at the top of the range.
+    for period in [WEEK, 60 * 24 * 60 * 60, crate::MAX_PERIOD_SECS] {
         let f = setup();
         let a = &f.members[0];
         let id = full_circle(&f, period);

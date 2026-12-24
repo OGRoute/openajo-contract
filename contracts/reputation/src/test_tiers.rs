@@ -13,11 +13,10 @@ use soroban_sdk::{
 fn tiers_follow_configured_thresholds_and_emit_changes() {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
     let admin = Address::generate(&env);
+    let id = env.register(ReputationContract, (admin.clone(),));
+    let client = ReputationContractClient::new(&env, &id);
     let member = Address::generate(&env);
-    client.initialize(&admin);
 
     client.correct(&member, &8, &2, &Bytes::new(&env));
     assert_eq!(client.get_tier(&member), ReputationTier::Silver);
@@ -54,10 +53,9 @@ fn tiers_follow_configured_thresholds_and_emit_changes() {
 fn tier_thresholds_reject_equal_or_out_of_range_values() {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
     let admin = Address::generate(&env);
-    client.initialize(&admin);
+    let id = env.register(ReputationContract, (admin.clone(),));
+    let client = ReputationContractClient::new(&env, &id);
 
     assert_eq!(
         client.try_set_tier_thresholds(&7_000, &7_000),
@@ -73,10 +71,9 @@ fn tier_thresholds_reject_equal_or_out_of_range_values() {
 fn a_new_member_defaults_to_bronze() {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
     let admin = Address::generate(&env);
-    client.initialize(&admin);
+    let id = env.register(ReputationContract, (admin.clone(),));
+    let client = ReputationContractClient::new(&env, &id);
     assert_eq!(
         client.get_tier(&Address::generate(&env)),
         ReputationTier::Bronze

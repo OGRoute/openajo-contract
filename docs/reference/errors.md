@@ -37,8 +37,8 @@ a published code breaks every consumer (see below).
 
 | Code | Name | Raised when |
 | --- | --- | --- |
-| 1 | `NotInitialized` | A call is made before `initialize` |
-| 2 | `AlreadyInitialized` | `initialize` is called a second time |
+| 1 | `NotInitialized` | Reserved: the constructor sets the configuration, so it cannot be missing |
+| 2 | `AlreadyInitialized` | Unused since the constructor replaced `initialize`; the code stays reserved |
 | 3 | `NotFound` | The circle id does not exist |
 | 4 | `BadStatus` | The circle is in the wrong state for the action (e.g. joining a non-`Open` circle, contributing to a non-`Active` one) |
 | 5 | `AlreadyMember` | The address is already in the circle |
@@ -86,8 +86,8 @@ a published code breaks every consumer (see below).
 
 | Code | Name | Raised when |
 | --- | --- | --- |
-| 1 | `NotInitialized` | A call is made before `initialize` |
-| 2 | `AlreadyInitialized` | `initialize` is called a second time |
+| 1 | `NotInitialized` | Reserved: the constructor sets the configuration, so it cannot be missing |
+| 2 | `AlreadyInitialized` | Unused since the constructor replaced `initialize`; the code stays reserved |
 | 3 | `NotAdmin` | A non-admin called `set_reporter`, `upgrade`, `propose_admin` or `correct` |
 | 4 | `NotReporter` | A non-allow-listed contract tried to report |
 | 5 | `BatchTooLarge` | `get_reputations` was given more than `MAX_BATCH` (50) members |

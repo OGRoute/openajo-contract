@@ -18,8 +18,8 @@ NET="${STELLAR_NETWORK:-testnet}"
 CONFIRM_MAINNET="${CONFIRM_MAINNET:-0}"
 DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:-deployments}"
 
-# Existing contract ids (optional). When provided, the corresponding deploy +
-# initialize step is skipped, so a rerun after a partial failure reuses the
+# Existing contract ids (optional). When provided, the corresponding deploy
+# step is skipped, so a rerun after a partial failure reuses the
 # already-created contract instead of deploying a second one.
 REP_ID="${REPUTATION_CONTRACT_ID:-${REPUTATION_ID:-}}"
 CIRCLE_ID="${CIRCLE_CONTRACT_ID:-${CIRCLE_ID:-}}"
@@ -109,9 +109,8 @@ else
   echo "[3/5] deploy reputation"
   REP_ID=$(stellar contract deploy \
     --wasm target/wasm32v1-none/release/reputation.wasm \
-    --source "$IDENT" --network "$NET")
-  stellar contract invoke --id "$REP_ID" --source "$IDENT" --network "$NET" --send=yes \
-    -- initialize --admin "$ADMIN"
+    --source "$IDENT" --network "$NET" \
+    -- --admin "$ADMIN")
 fi
 
 if [ -n "$CIRCLE_ID" ]; then
@@ -121,9 +120,8 @@ else
   echo "[4/5] deploy circle"
   CIRCLE_ID=$(stellar contract deploy \
     --wasm target/wasm32v1-none/release/circle.wasm \
-    --source "$IDENT" --network "$NET")
-  stellar contract invoke --id "$CIRCLE_ID" --source "$IDENT" --network "$NET" --send=yes \
-    -- initialize --admin "$ADMIN" --reputation "$REP_ID"
+    --source "$IDENT" --network "$NET" \
+    -- --admin "$ADMIN" --reputation "$REP_ID")
 fi
 
 echo "[5/5] authorize circle as reputation reporter"

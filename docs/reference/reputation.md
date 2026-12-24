@@ -16,7 +16,7 @@ allow-list check below that keeps unauthorized reporters out.
 
 | Function | Signs with `require_auth` | Additional on-chain check |
 | --- | --- | --- |
-| `initialize(admin)` | nobody — open to anyone | none |
+| `__constructor(admin)` | the deployer, as part of deployment | none |
 | `set_reporter(admin, reporter, allowed)` | `admin` | `admin` must equal the stored admin, else `NotAdmin` |
 | `propose_admin(admin, new_admin)` | `admin` | `admin` must equal the stored admin, else `NotAdmin` |
 | `accept_admin(new_admin)` | `new_admin` | `new_admin` must be the pending admin, else `NotPendingAdmin` |
@@ -27,10 +27,10 @@ allow-list check below that keeps unauthorized reporters out.
 
 ## Admin
 
-### `initialize(admin)`
+### `__constructor(admin)`
 
-Callable once, by anyone. Stores the admin, who manages the reporter allow-list.
-Reverts `AlreadyInitialized` on a second call.
+Runs once, inside the deployment transaction. Stores the admin, who manages the reporter
+allow-list.
 
 ### `set_reporter(admin, reporter, allowed)`
 

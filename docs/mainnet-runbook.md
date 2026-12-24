@@ -6,9 +6,10 @@
   commit, release artifacts, token contract IDs, limits and recovery contacts.
 - [ ] Run the same commit on testnet first. Check a complete circle, a default,
   balances and the reporter link. Rehearse the [incident steps](incident-response.md).
-- [ ] Review the two public one-time initializers. The script deploys and
-  initializes separately. Do not proceed with funds or traffic unless the
-  expected administrator and reporter wiring are independently verified.
+- [ ] Review the two constructors' arguments. Each contract receives its
+  administrator in the deployment transaction. Do not proceed with funds or
+  traffic unless the expected administrator and reporter wiring are
+  independently verified.
 - [ ] Check that the mainnet network alias uses the public network passphrase,
   the approved RPC, and a funded, access-controlled signing identity. Confirm
   the expected account and fee budget. Never paste key material into a ticket.
@@ -46,10 +47,10 @@ CONFIRM_MAINNET=1 bash scripts/deploy.sh
 cat "$DEPLOYMENTS_DIR/mainnet.json"
 ```
 
-The script deploys and initializes reputation, then circle, then authorizes
-circle as a reporter. Record each successful transaction and address. If
-interrupted, inspect the ledger before retrying. Supplying an ID skips its
-initializer. Never reuse an uninitialized or unexpected contract.
+The script deploys reputation, then circle, each with its constructor
+arguments, then authorizes circle as a reporter. Record each successful
+transaction and address. If interrupted, inspect the ledger before retrying.
+Supplying an ID skips its deployment. Never reuse an unexpected contract.
 
 ## Verify before routing users
 

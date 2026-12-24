@@ -100,6 +100,8 @@ fn run() -> Result<(), String> {
     let rep_wasm = format!("{WASM_DIR}/reputation.wasm");
     let circle_wasm = format!("{WASM_DIR}/circle.wasm");
 
+    // Both contracts are set up by their `__constructor`, inside the deploy
+    // transaction: the constructor arguments follow `--`.
     let rep_id = stellar(&[
         "contract",
         "deploy",
@@ -109,6 +111,9 @@ fn run() -> Result<(), String> {
         "integ-admin",
         "--network",
         NETWORK,
+        "--",
+        "--admin",
+        &admin,
     ])?;
     println!("reputation deployed: {rep_id}");
 
@@ -121,40 +126,15 @@ fn run() -> Result<(), String> {
         "integ-admin",
         "--network",
         NETWORK,
-    ])?;
-    println!("circle deployed: {circle_id}");
-
-    // --- Initialize -----------------------------------------------------------
-    stellar(&[
-        "contract",
-        "invoke",
-        "--id",
-        &rep_id,
-        "--source",
-        "integ-admin",
-        "--network",
-        NETWORK,
         "--",
-        "initialize",
-        "--admin",
-        &admin,
-    ])?;
-    stellar(&[
-        "contract",
-        "invoke",
-        "--id",
-        &circle_id,
-        "--source",
-        "integ-admin",
-        "--network",
-        NETWORK,
-        "--",
-        "initialize",
         "--admin",
         &admin,
         "--reputation",
         &rep_id,
     ])?;
+    println!("circle deployed: {circle_id}");
+
+    // --- Authorize circle as reputation reporter -----------------------------
     stellar(&[
         "contract",
         "invoke",

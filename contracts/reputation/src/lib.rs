@@ -53,12 +53,9 @@ pub struct ReputationContract;
 
 #[contractimpl]
 impl ReputationContract {
-    /// Callable once by anyone; sets the admin who manages reporters.
-    pub fn initialize(env: Env, admin: Address) {
-        if env.storage().instance().has(&DataKey::Admin) {
-            fail(&env, Error::AlreadyInitialized, "initialize", None);
-        }
-
+    /// Sets the admin who manages reporters. Runs once, inside the deployment
+    /// transaction, so nobody else can ever set it.
+    pub fn __constructor(env: Env, admin: Address) {
         env.storage().instance().set(&DataKey::Admin, &admin);
         extend_instance(&env);
         events::init(&env, &admin);

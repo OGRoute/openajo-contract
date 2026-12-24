@@ -14,6 +14,25 @@ pub struct CircleInit {
     pub reputation: Address,
 }
 
+/// A reputation report did not go through (#20). Funds moved regardless; the
+/// reputation admin can repair the record with `correct`.
+#[contractevent(topics = ["circle", "report_failed"], data_format = "vec")]
+pub struct CircleReportFailed {
+    pub id: u32,
+    pub member: Address,
+    /// `true` for a default, `false` for a completion.
+    pub was_default: bool,
+}
+
+pub fn report_failed(env: &Env, id: u32, member: &Address, was_default: bool) {
+    CircleReportFailed {
+        id,
+        member: member.clone(),
+        was_default,
+    }
+    .publish(env);
+}
+
 /// Periodic protocol health snapshot (#345): one event every
 /// `metrics_interval` settlements, per the settled circle's token.
 #[contractevent(topics = ["circle", "metrics"], data_format = "vec")]

@@ -26,9 +26,9 @@ reporter must also authorize each call itself.
 
 ### Admin
 
-#### `initialize(admin)`
+#### `__constructor(admin)`
 
-Sets up the instance. Works once. Auth: none.
+Sets up the instance. Runs once, inside the deployment transaction.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -228,8 +228,8 @@ The contract is unaudited and deployed to testnet only. See
 - **Only totals are stored.** Individual outcomes are available from events, not
   from the contract
   ([#226](https://github.com/OGRoute/openajo-contract/issues/226)).
-- **Anyone can call `initialize` first.** Deploy and initialize together, and
-  check the `init` event.
+- **Set up at deployment.** The constructor takes the admin, so deploy with the
+  right arguments and check the `init` event.
 
 ## Development
 

@@ -9,14 +9,13 @@ use soroban_sdk::{testutils::Address as _, vec, Address, Env};
 fn co_membership_is_bidirectional_and_idempotent_per_circle() {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
     let admin = Address::generate(&env);
+    let id = env.register(ReputationContract, (admin.clone(),));
+    let client = ReputationContractClient::new(&env, &id);
     let reporter = Address::generate(&env);
     let alice = Address::generate(&env);
     let bob = Address::generate(&env);
     let carol = Address::generate(&env);
-    client.initialize(&admin);
     client.set_reporter(&admin, &reporter, &true);
 
     client.record_co_memberships(&reporter, &alice, &vec![&env, bob.clone()], &4);
@@ -46,12 +45,11 @@ fn co_membership_is_bidirectional_and_idempotent_per_circle() {
 fn co_membership_rejects_self_links_and_untrusted_reporters() {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
     let admin = Address::generate(&env);
+    let id = env.register(ReputationContract, (admin.clone(),));
+    let client = ReputationContractClient::new(&env, &id);
     let member = Address::generate(&env);
     let rogue = Address::generate(&env);
-    client.initialize(&admin);
 
     assert_eq!(
         client.try_record_co_memberships(&rogue, &member, &vec![&env, Address::generate(&env)], &1),

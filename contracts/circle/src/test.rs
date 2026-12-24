@@ -4,7 +4,7 @@ use crate::{
     errors::Error,
     settlement::apply_fees,
     types::{CircleStatus, MemberState},
-    CircleContract, CircleContractClient, MAX_KEEPER_REWARD_BPS, MIN_PERIOD_SECS,
+    CircleContract, MAX_KEEPER_REWARD_BPS, MIN_PERIOD_SECS,
 };
 use soroban_sdk::{
     symbol_short,
@@ -1408,16 +1408,6 @@ fn zero_deposit_lifecycle_miss_defaults_immediately() {
     assert_eq!(f.rep.get_reputation(b).defaulted, 1);
 }
 
-// ---- Initialization -------------------------------------------------------
-
-#[test]
-#[should_panic(expected = "Error(Contract, #2)")]
-fn initialize_twice_panics() {
-    let f = setup();
-    let other = Address::generate(&f.env);
-    f.client.initialize(&other, &f.rep.address);
-}
-
 // ---- Single-member cancel -------------------------------------------------
 
 #[test]
@@ -2790,15 +2780,12 @@ fn a_third_party_can_settle_a_due_cycle() {
 // ---- Init event (#74) -----------------------------------------------------
 
 #[test]
-fn initialize_emits_init_event_with_admin_and_reputation() {
+fn deployment_emits_init_event_with_admin_and_reputation() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
     let reputation = Address::generate(&env);
-    let id = env.register(CircleContract, ());
-    let client = CircleContractClient::new(&env, &id);
-
-    client.initialize(&admin, &reputation);
+    let id = env.register(CircleContract, (admin.clone(), reputation.clone()));
 
     let topics: Vec<Val> = vec![
         &env,
@@ -3624,28 +3611,43 @@ fn contribute_blocked_before_start_at() {
     crate::test_utils::assert_balance_invariant(&f, id);
 }
 
+/// #18: a circle cannot be created, or funded, before the contract has its
+/// admin and reputation contract, because a deployment without them fails.
 #[test]
-#[should_panic(expected = "Error(Contract, #1)")]
-fn create_circle_before_initialize_panics() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let circle_id = env.register(CircleContract, ());
-    let client = CircleContractClient::new(&env, &circle_id);
-    let admin = Address::generate(&env);
-    let sac = env.register_stellar_asset_contract_v2(admin.clone());
-    client.create_circle(
-        &admin,
-        &sac.address(),
-        &CONTRIB,
-        &DEPOSIT,
-        &3,
-        &PERIOD,
-        &None,
-        &0,
-        &false,
-        &false,
-        &0,
+#[should_panic]
+fn an_uninitialized_contract_cannot_be_deployed() {
+    Env::default().register(CircleContract, ());
+}
+
+// ---- Period cap (#21) ------------------------------------------------------
+
+#[test]
+fn a_period_at_the_cap_is_accepted_and_settles() {
+    let f = setup();
+    let [a, b, c] = &f.members;
+    let mut p = params(&f.env, &f.token.address, 3);
+    p.period_secs = crate::MAX_PERIOD_SECS;
+    let id = f.client.create_circle_with_params(a, &p);
+    f.client.join(&id, b);
+    f.client.join(&id, c);
+
+    assert_eq!(
+        f.client.cycle_deadline(&id),
+        f.env.ledger().timestamp() + crate::MAX_PERIOD_SECS
     );
+    for m in f.members.iter() {
+        f.client.contribute(&id, m);
+    }
+    f.client.settle_cycle(&id, a);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #12)")]
+fn a_period_above_the_cap_is_rejected() {
+    let f = setup();
+    let mut p = params(&f.env, &f.token.address, 3);
+    p.period_secs = crate::MAX_PERIOD_SECS + 1;
+    f.client.create_circle_with_params(&f.members[0], &p);
 }
 
 // ---- Keeper reward (#43) --------------------------------------------------

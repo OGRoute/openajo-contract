@@ -37,9 +37,9 @@ basis points (`100` = 1 %). "Auth" is the address that must sign.
 
 ### Setup and admin
 
-#### `initialize(admin, reputation)`
+#### `__constructor(admin, reputation)`
 
-Sets up the instance. Works once. Auth: none.
+Sets up the instance. Runs once, inside the deployment transaction.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ first member and returns the new circle's `u32` id. Auth: `creator`.
 | `contribution` | `i128` | Amount each member pays per cycle; at least `1` |
 | `deposit` | `i128` | Amount each member escrows on joining; `0` or more |
 | `size` | `u32` | Number of members needed to start; at least `2` |
-| `period_secs` | `u64` | Length of a cycle; at least `MIN_PERIOD_SECS` (`3600`) |
+| `period_secs` | `u64` | Length of a cycle; `MIN_PERIOD_SECS` (`3600`) to `MAX_PERIOD_SECS` (365 days) |
 | `meta` | `Option<BytesN<32>>` | Optional hash of off-chain metadata; cannot be changed later |
 | `start_at` | `u64` | Earliest start time; `0` starts the circle as soon as it fills |
 | `auto_settle` | `bool` | Settle inside `contribute` once every active member has paid |
@@ -350,8 +350,8 @@ The contract is unaudited and deployed to testnet only. See
   ([#34](https://github.com/OGRoute/openajo-contract/issues/34)).
   Admin transfer and upgrades are available; see
   [Upgrades and admin transfer](../../docs/design/upgrades.md).
-- **Anyone can call `initialize` first.** Deploy and initialize together, and
-  check the `init` event.
+- **Set up at deployment.** The constructor takes the admin, so deploy with the
+  right arguments and check the `init` event.
 
 ## Development
 

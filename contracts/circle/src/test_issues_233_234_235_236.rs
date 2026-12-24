@@ -5,7 +5,6 @@
 
 extern crate std;
 
-use crate::errors::Error;
 use crate::test_utils::{
     advance_past_deadline, create_full_circle, setup, Fixture, CONTRIB, DEPOSIT, PERIOD,
 };
@@ -152,19 +151,7 @@ fn circle_activated_started_at_honours_scheduled_start() {
     assert_eq!(f.client.get_circle(&id).started_at, 9_000);
 }
 
-// ---- #234: zero reputation address rejected at initialize ------------------
-
-fn assert_not_initialized(client: &CircleContractClient) {
-    match client.try_get_config() {
-        Err(Ok(e)) => assert_eq!(e, Error::NotInitialized.into()),
-        other => panic!("expected NotInitialized error, got is_ok={}", other.is_ok()),
-    }
-}
-
-fn fresh_circle(env: &Env) -> CircleContractClient<'_> {
-    let id = env.register(CircleContract, ());
-    CircleContractClient::new(env, &id)
-}
+// ---- #234: zero reputation address rejected at deployment ------------------
 
 /// The all-zero contract address, built from raw XDR rather than a strkey
 /// literal so the test does not just mirror the implementation's constant.
@@ -186,36 +173,33 @@ fn zero_account(env: &Env) -> Address {
 }
 
 #[test]
-fn initialize_with_zero_contract_reputation_panics_bad_params() {
+#[should_panic(expected = "Error(Contract, #12)")]
+fn deploying_with_zero_contract_reputation_panics_bad_params() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let client = fresh_circle(&env);
-
-    assert_eq!(
-        client.try_initialize(&admin, &zero_contract(&env)),
-        Err(Ok(Error::BadParams.into()))
-    );
-    // Nothing was stored: the contract is still uninitialized...
-    assert_not_initialized(&client);
-    // ...so initializing afterwards with a real address still works.
-    let reputation = Address::generate(&env);
-    client.initialize(&admin, &reputation);
-    assert_eq!(client.get_config().reputation, reputation);
+    env.register(CircleContract, (admin, zero_contract(&env)));
 }
 
 #[test]
-fn initialize_with_zero_account_reputation_panics_bad_params() {
+#[should_panic(expected = "Error(Contract, #12)")]
+fn deploying_with_zero_account_reputation_panics_bad_params() {
     let env = Env::default();
     env.mock_all_auths();
     let admin = Address::generate(&env);
-    let client = fresh_circle(&env);
+    env.register(CircleContract, (admin, zero_account(&env)));
+}
 
-    assert_eq!(
-        client.try_initialize(&admin, &zero_account(&env)),
-        Err(Ok(Error::BadParams.into()))
-    );
-    assert_not_initialized(&client);
+/// A valid reputation address deploys cleanly and stores the config.
+#[test]
+fn deploying_with_a_real_reputation_address_stores_the_config() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let reputation = Address::generate(&env);
+    let id = env.register(CircleContract, (admin, reputation.clone()));
+    let client = CircleContractClient::new(&env, &id);
+    assert_eq!(client.get_config().reputation, reputation);
 }
 
 // ---- #235: get_deposit_remaining -------------------------------------------

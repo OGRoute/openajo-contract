@@ -42,14 +42,14 @@ fn setup_two_instances<'a>() -> TwoInstances<'a> {
     env.mock_all_auths();
     let admin = Address::generate(&env);
 
-    let rep_id = env.register(reputation::ReputationContract, ());
+    let rep_id = env.register(reputation::ReputationContract, (admin.clone(),));
     let rep = reputation::ReputationContractClient::new(&env, &rep_id);
-    rep.initialize(&admin);
 
-    let circle_a = CircleContractClient::new(&env, &env.register(CircleContract, ()));
-    let circle_b = CircleContractClient::new(&env, &env.register(CircleContract, ()));
+    let circle_a =
+        CircleContractClient::new(&env, &env.register(CircleContract, (admin.clone(), rep_id.clone())));
+    let circle_b =
+        CircleContractClient::new(&env, &env.register(CircleContract, (admin.clone(), rep_id.clone())));
     for circle in [&circle_a, &circle_b] {
-        circle.initialize(&admin, &rep_id);
         rep.set_reporter(&admin, &circle.address, &true);
     }
     assert_ne!(circle_a.address, circle_b.address);

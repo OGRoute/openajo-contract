@@ -8,16 +8,16 @@ permissionless by design.
 
 ## Admin
 
-### `initialize(admin, reputation)`
+### `__constructor(admin, reputation)`
 
-Callable once, by anyone. Stores the admin address and the `reputation` contract
-id this instance reports to, and emits a `circle`/`init` event with both. Calling
-it twice reverts with `AlreadyInitialized`. A zero `reputation` address (contract
-or account form) reverts with `BadParams` (#234): settlement reports outcomes to
-that contract, so storing a zero address would only fail mid-settlement.
+Runs once, inside the deployment transaction. Stores the admin address and the
+`reputation` contract id this instance reports to, and emits a `circle`/`init`
+event with both. Nobody else can set them, and there is no uninitialized state.
+A zero `reputation` address (contract or account form) reverts with `BadParams`
+(#234): settlement reports outcomes to that contract, so storing a zero address
+would only fail mid-settlement.
 
-Deploy wiring calls this immediately after deployment — see
-[Deploy to testnet](../building/deploy.md).
+See [Deploy to testnet](../building/deploy.md).
 
 ### `set_metrics_interval(interval: u32)` and `get_metrics() -> Metrics` (#345)
 
@@ -92,7 +92,7 @@ auth. Reverts `BadParams` unless:
 | `contribution` | `> 0` and `>= config.min_contribution` (see `set_min_contribution`), raw token units |
 | `deposit` | `>= 0` (may be `0`; see [deposits](../design/deposits-and-default.md)) |
 | `size` | `>= 2` and `<= MAX_CIRCLE_SIZE` (`500`) |
-| `period_secs` | `>= MIN_PERIOD_SECS` (`3600`, one hour) |
+| `period_secs` | `MIN_PERIOD_SECS` (`3600`, one hour) to `MAX_PERIOD_SECS` (365 days) |
 | `grace_secs` | Any `u64` value for `create_circle_with_grace`; `0` for `create_circle` |
 | `max_misses` | Any `u32`; `0` (no limit) except through `create_circle_with_params` |
 | `min_score` | `None` = no reputation-score gate; otherwise the joiner's `reputation.get_score` must be at least this |
@@ -387,7 +387,7 @@ sub-invocations under the signer's entry.
 
 | Function | Signs with `require_auth` | Auth tree shape |
 | --- | --- | --- |
-| `initialize(admin, reputation)` | nobody — open to anyone | none |
+| `__constructor(admin, reputation)` | the deployer, as part of deployment | none |
 | `create_circle(creator, …)` | `creator` | `[creator, { contract_fn { this, `create_circle`, [...] } }]`; plus a token `transfer` sub-invocation under `creator` when `deposit > 0` |
 | `create_circle_with_grace(creator, …)` | `creator` | Same as `create_circle`, with `grace_secs` included in the function arguments |
 | `join(circle_id, member)` | `member` | `[member, { contract_fn { this, `join`, [...] } }]`; plus a token `transfer` sub-invocation under `member` when `deposit > 0` |
@@ -449,7 +449,7 @@ struct Circle {
     contribution: i128,    // raw units, > 0
     deposit: i128,         // raw units, >= 0
     size: u32,             // >= 2
-    period_secs: u64,      // >= MIN_PERIOD_SECS (3600)
+    period_secs: u64,      // MIN_PERIOD_SECS..=MAX_PERIOD_SECS
     status: CircleStatus,
     started_at: u64,       // 0 while Open
     current_cycle: u32,    // 0-based

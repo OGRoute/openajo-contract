@@ -46,16 +46,14 @@ fn last(env: &Env, name: &'static str) -> Cost {
 fn measure() -> Vec<Cost> {
     let mut costs = Vec::new();
 
-    // initialize, on a fresh deployment.
+    // The constructor, on a fresh deployment.
     {
         let env = Env::default();
         env.mock_all_auths();
         let admin = Address::generate(&env);
-        let rep_id = env.register(reputation::ReputationContract, ());
-        let id = env.register(crate::CircleContract, ());
-        let client = crate::CircleContractClient::new(&env, &id);
-        client.initialize(&admin, &rep_id);
-        costs.push(last(&env, "initialize"));
+        let rep_id = env.register(reputation::ReputationContract, (admin.clone(),));
+        env.register(crate::CircleContract, (admin.clone(), rep_id));
+        costs.push(last(&env, "__constructor"));
     }
 
     let f: Fixture = setup();

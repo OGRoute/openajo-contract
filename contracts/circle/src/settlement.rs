@@ -201,7 +201,7 @@ fn finish_circle(
     // #41: refund prepaid cycles the shortened rotation never reached.
     refund_prepaid(env, circle_id, circle, members, tok, this);
     // #225: one cross-contract call for the whole circle's completions.
-    report_completions(&rep, this, &completion_reports, circle_id);
+    report_completions(env, &rep, this, &completion_reports, circle_id);
     crate::events::complete(env, circle_id);
     crate::metrics::circle_completed(env);
 
@@ -387,7 +387,7 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
     }
 
     // #225: report every default this cycle produced in one call.
-    report_defaults(&rep, &this, &default_reports, circle_id);
+    report_defaults(&env, &rep, &this, &default_reports, circle_id);
 
     // Delete the Paid flags for this cycle; they are never read again after
     // settlement and removing them frees ledger entries.
@@ -765,38 +765,67 @@ pub fn force_skip_cycle(env: Env, circle_id: u32) {
     }
 }
 
+/// Emit a `report_failed` event for every member in `members` (#20): the
+/// reputation call did not go through, but the funds have already moved.
+fn publish_report_failures(env: &Env, circle_id: u32, members: &Vec<Address>, was_default: bool) {
+    for m in members.iter() {
+        crate::events::report_failed(env, circle_id, &m, was_default);
+    }
+}
+
 /// Report `members` to the `reputation` contract as completions, using the
 /// batch entry point when there is more than one (#225).
 ///
 /// One member still goes through the single entry point: the batch call would
 /// carry a `Vec` for no benefit. An empty list reports nothing.
+///
+/// #20: reporting is best effort. Settlement has already moved money, so a
+/// revoked reporter or a broken reputation contract must not revert it: a
+/// failure publishes `report_failed` for each member instead, and the
+/// reputation admin can repair the record with `correct`.
 fn report_completions(
+    env: &Env,
     rep: &ReputationClient,
     reporter: &Address,
     members: &Vec<Address>,
     circle_id: u32,
 ) {
     let context = circle_id as u64;
-    match members.len() {
-        0 => {}
-        1 => rep.report_completion(reporter, &members.get_unchecked(0), &context),
-        _ => rep.batch_report_completion(reporter, members, &context),
+    let ok = match members.len() {
+        0 => return,
+        1 => rep
+            .try_report_completion(reporter, &members.get_unchecked(0), &context)
+            .is_ok(),
+        _ => rep
+            .try_batch_report_completion(reporter, members, &context)
+            .is_ok(),
+    };
+    if !ok {
+        publish_report_failures(env, circle_id, members, false);
     }
 }
 
 /// Report `members` to the `reputation` contract as defaults, using the batch
-/// entry point when there is more than one (#225). See
+/// entry point when there is more than one (#225). Best effort, like
 /// [`report_completions`].
 fn report_defaults(
+    env: &Env,
     rep: &ReputationClient,
     reporter: &Address,
     members: &Vec<Address>,
     circle_id: u32,
 ) {
     let context = circle_id as u64;
-    match members.len() {
-        0 => {}
-        1 => rep.report_default(reporter, &members.get_unchecked(0), &context),
-        _ => rep.batch_report_default(reporter, members, &context),
+    let ok = match members.len() {
+        0 => return,
+        1 => rep
+            .try_report_default(reporter, &members.get_unchecked(0), &context)
+            .is_ok(),
+        _ => rep
+            .try_batch_report_default(reporter, members, &context)
+            .is_ok(),
+    };
+    if !ok {
+        publish_report_failures(env, circle_id, members, true);
     }
 }

@@ -53,6 +53,7 @@ Topic namespace: `circle`.
 | `prepaid_refunded` | `(id: u32, member: Address, amount: i128)` | Unused prepaid cycles were refunded because the circle completed early (#41) |
 | `slash` | `(id: u32, member: Address, amount: i128)` | A deposit is slashed to cover a miss |
 | `default` | `(id: u32, member: Address)` | A member's bond ran short and they defaulted |
+| `report_failed` | `(id: u32, member: Address, was_default: bool)` | A reputation report did not go through; funds moved regardless (#20) |
 | `exited` | `(id: u32, member: Address, refund: i128)` | `settle_cycle` exited a member who reached the circle's `max_misses`, returning `refund` of their deposit |
 | `payout` | `(id: u32, recipient: Address, amount: i128, cycle: u32, fee: i128)` | The pot is paid out |
 | `complete` | `id: u32` | The circle completes |

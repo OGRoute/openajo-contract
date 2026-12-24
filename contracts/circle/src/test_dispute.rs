@@ -24,13 +24,11 @@ fn setup<'a>() -> Fixture<'a> {
     env.mock_all_auths();
     let admin = Address::generate(&env);
 
-    let rep_id = env.register(reputation::ReputationContract, ());
+    let rep_id = env.register(reputation::ReputationContract, (admin.clone(),));
     let rep = reputation::ReputationContractClient::new(&env, &rep_id);
-    rep.initialize(&admin);
 
-    let circle_id = env.register(CircleContract, ());
+    let circle_id = env.register(CircleContract, (admin.clone(), rep_id.clone()));
     let client = CircleContractClient::new(&env, &circle_id);
-    client.initialize(&admin, &rep_id);
     rep.set_reporter(&admin, &circle_id, &true);
 
     let sac = env.register_stellar_asset_contract_v2(admin.clone());

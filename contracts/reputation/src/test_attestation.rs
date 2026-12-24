@@ -16,11 +16,10 @@ use soroban_sdk::{
 fn setup() -> (Env, ReputationContractClient<'static>, Address, SigningKey) {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
     let admin = Address::generate(&env);
+    let id = env.register(ReputationContract, (admin.clone(),));
+    let client = ReputationContractClient::new(&env, &id);
     let signing_key = SigningKey::from_bytes(&[7; 32]);
-    client.initialize(&admin);
     client.set_attestor_key(&BytesN::from_array(
         &env,
         &signing_key.verifying_key().to_bytes(),

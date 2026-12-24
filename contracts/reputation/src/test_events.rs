@@ -38,8 +38,7 @@ fn check<D: IntoVal<Env, Val>>(
 fn every_reputation_event_keeps_its_topics_and_data() {
     let env = Env::default();
     let e = &env;
-    // `ReputationContract` has no constructor arguments.
-    let id = env.register(ReputationContract, ());
+    let id = env.register(ReputationContract, (Address::generate(e),));
     let a = Address::generate(e);
     let before = Reputation {
         completed: 1,

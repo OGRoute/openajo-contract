@@ -5,11 +5,13 @@ use soroban_sdk::{token, Address, Bytes, Env};
 use crate::errors::{fail, Error};
 use crate::types::{Circle, CircleStatus};
 use crate::{
-    MAX_CIRCLE_DESCRIPTION_BYTES, MAX_CIRCLE_NAME_BYTES, MAX_CIRCLE_SIZE, MIN_PERIOD_SECS,
+    MAX_CIRCLE_DESCRIPTION_BYTES, MAX_CIRCLE_NAME_BYTES, MAX_CIRCLE_SIZE, MAX_PERIOD_SECS,
+    MIN_PERIOD_SECS,
 };
 
 /// Validate circle creation parameters; `size` must be between 2 and
-/// [`MAX_CIRCLE_SIZE`] and `period_secs` at least [`MIN_PERIOD_SECS`].
+/// [`MAX_CIRCLE_SIZE`] and `period_secs` between [`MIN_PERIOD_SECS`] and
+/// [`MAX_PERIOD_SECS`].
 pub fn validate_create_params(
     contribution: i128,
     deposit: i128,
@@ -20,7 +22,7 @@ pub fn validate_create_params(
     if contribution <= 0
         || deposit < 0
         || !(2..=MAX_CIRCLE_SIZE).contains(&size)
-        || period_secs < MIN_PERIOD_SECS
+        || !(MIN_PERIOD_SECS..=MAX_PERIOD_SECS).contains(&period_secs)
     {
         fail(env, Error::BadParams, "validate_create_params", None, None);
     }

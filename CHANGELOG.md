@@ -13,6 +13,23 @@ here without a version bump.
 
 ## [Unreleased]
 
+### Changed
+
+- **Interface change.** Both contracts are set up by a `__constructor` instead
+  of `initialize`, so nobody can set the admin or the reputation contract
+  between deployment and setup, and no uninitialized instance exists (#18, #19).
+- **Interface change (event).** `circle` publishes `("circle", "report_failed")`
+  with `(id, member, was_default)` when a reputation report does not go through.
+
+### Fixed
+
+- `circle`: settlement and forced skips no longer revert when the reputation
+  call fails, for example after the reporter is revoked (#20). The outcome is
+  published as `report_failed` and the reputation admin can repair the record
+  with `correct`.
+- `circle`: `period_secs` is capped at `MAX_PERIOD_SECS` (365 days), so the
+  deadline arithmetic cannot overflow and lock a circle (#21).
+
 ### Added
 
 - **Interface change.** `reputation`: `batch_report_completion(reporter,

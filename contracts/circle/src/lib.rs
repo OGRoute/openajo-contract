@@ -127,6 +127,10 @@ fn is_zero_address(env: &Env, address: &Address) -> bool {
 /// period_secs`, so this is also the shortest time members get to contribute.
 pub const MIN_PERIOD_SECS: u64 = 3600;
 
+/// The longest cycle a circle may have: 365 days. Without a cap a huge period
+/// overflows the deadline arithmetic and locks the circle for good.
+pub const MAX_PERIOD_SECS: u64 = 365 * 24 * 60 * 60;
+
 /// Largest `size` a circle may have.
 ///
 /// `settle_cycle` walks every member several times, so its cost grows with
@@ -200,18 +204,16 @@ pub struct CircleContract;
 #[contractimpl]
 #[allow(clippy::too_many_arguments)]
 impl CircleContract {
-    /// Callable once by anyone; stores admin and the reputation contract.
+    /// Stores the admin and the reputation contract. Runs once, inside the
+    /// deployment transaction, so nobody else can ever set them.
     /// Panics `BadParams` when `reputation` is the zero address (#234):
     /// settlement reports outcomes to the reputation contract, so a zero
     /// address there would only fail mid-settlement, after deposits had
     /// already been slashed. Rejecting it here keeps that misconfiguration
     /// from ever being stored.
-    pub fn initialize(env: Env, admin: Address, reputation: Address) {
-        if env.storage().instance().has(&DataKey::Config) {
-            fail(&env, Error::AlreadyInitialized, "initialize", None, None);
-        }
+    pub fn __constructor(env: Env, admin: Address, reputation: Address) {
         if is_zero_address(&env, &reputation) {
-            fail(&env, Error::BadParams, "initialize", None, None);
+            fail(&env, Error::BadParams, "__constructor", None, None);
         }
         admin.require_auth();
         env.storage().instance().set(
@@ -3188,6 +3190,9 @@ mod test_issue_272_referral;
 
 #[cfg(test)]
 mod test_issues_34_35_36_37;
+
+#[cfg(test)]
+mod test_report_failure;
 
 #[cfg(test)]
 mod test_utils;

@@ -118,8 +118,11 @@ fn a_period_that_overflows_the_schedule_is_refused_at_creation() {
         &false,
         &0u32,
     );
-    assert_eq!(failed_with(result), Some(Error::Overflow));
-    assert!(logs(&f).contains("validate_cycle_span"));
+    // #21: `period_secs` is now capped at `MAX_PERIOD_SECS`, so an absurd period
+    // is refused by `validate_create_params` before the schedule arithmetic can
+    // overflow — the cap makes the overflow unreachable from creation.
+    assert_eq!(failed_with(result), Some(Error::BadParams));
+    assert!(logs(&f).contains("validate_create_params"));
 }
 
 #[test]

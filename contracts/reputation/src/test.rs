@@ -22,10 +22,9 @@ const CTX: u64 = 7;
 fn setup() -> (Env, ReputationContractClient<'static>, Address) {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
     let admin = Address::generate(&env);
-    client.initialize(&admin);
+    let id = env.register(ReputationContract, (admin.clone(),));
+    let client = ReputationContractClient::new(&env, &id);
     (env, client, admin)
 }
 
@@ -60,14 +59,6 @@ fn unknown_member_reads_zero() {
     let (env, client, _) = setup();
     let stranger = Address::generate(&env);
     assert_eq!(client.get_reputation(&stranger), rep(0, 0));
-}
-
-#[test]
-#[should_panic]
-fn initialize_twice_panics() {
-    let (env, client, _) = setup();
-    let other = Address::generate(&env);
-    client.initialize(&other);
 }
 
 #[test]
@@ -338,13 +329,11 @@ fn completed_counter_overflow_is_an_arithmetic_panic() {
 // ---- Events and long-lived history (#74, #76, #77) ------------------------
 
 #[test]
-fn initialize_emits_init_event_with_admin() {
+fn deployment_emits_init_event_with_admin() {
     let env = Env::default();
     env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
     let admin = Address::generate(&env);
-    client.initialize(&admin);
+    let id = env.register(ReputationContract, (admin.clone(),));
 
     let topics: Vec<Val> = vec![
         &env,
@@ -534,13 +523,11 @@ fn get_admin_returns_the_admin_address() {
     assert_eq!(client.get_admin(), admin);
 }
 
+/// #19: there is no moment at which the contract exists without its admin.
 #[test]
-fn get_admin_panics_before_initialization() {
-    let env = Env::default();
-    env.mock_all_auths();
-    let id = env.register(ReputationContract, ());
-    let client = ReputationContractClient::new(&env, &id);
-    assert!(client.try_get_admin().is_err());
+#[should_panic]
+fn a_deployment_without_an_admin_fails() {
+    Env::default().register(ReputationContract, ());
 }
 
 // ---- set_reporter emits event (#73) ---------------------------------------

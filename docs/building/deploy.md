@@ -17,15 +17,18 @@ The order matters, because `circle` needs to know `reputation`'s address, and
 1. **Identity.** Creates and funds a testnet identity (default name `openajo`),
    or funds the existing one. Its address becomes the admin of both contracts.
 2. **Build.** `cargo build --target wasm32v1-none --release`.
-3. **Deploy `reputation`**, then `initialize` it with the admin.
-4. **Deploy `circle`**, then `initialize` it with the admin **and the reputation
-   contract id** — this is the link that lets `circle` report outcomes.
+3. **Deploy `reputation`**, passing the admin to its constructor.
+4. **Deploy `circle`**, passing the admin **and the reputation contract id** to
+   its constructor — this is the link that lets `circle` report outcomes.
+
+The constructors run inside the deployment transaction, so there is no moment
+at which a third party could set the admin or the reputation contract.
 5. **Authorize `circle`** as a reporter on `reputation`:
    `set_reporter(admin, circle_id, true)`.
 
 Without step 5, every `report_default` and `report_completion` from `circle`
-would revert with `NotReporter`, and settlement would fail the first time a
-member defaulted or a circle completed. The wiring is not optional.
+fails with `NotReporter`. Settlement still moves the funds and publishes
+`report_failed`, but nobody's history is recorded. The wiring is not optional.
 
 ## Output
 

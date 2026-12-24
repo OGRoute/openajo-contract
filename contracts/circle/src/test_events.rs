@@ -33,8 +33,9 @@ fn check<D: IntoVal<Env, Val>>(
 #[test]
 fn every_circle_event_keeps_its_topics_and_data() {
     let env = Env::default();
+    env.mock_all_auths();
     let e = &env;
-    let id = env.register(CircleContract, ());
+    let id = env.register(CircleContract, (Address::generate(e), Address::generate(e)));
     let a = Address::generate(e);
     let b = Address::generate(e);
     let who = vec![e, a.clone(), b.clone()];
