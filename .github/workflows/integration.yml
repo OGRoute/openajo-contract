@@ -63,7 +63,11 @@ jobs:
           # connection, so only a non-000 code means the service is live).
           up=""
           for i in $(seq 1 120); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/friendbot 2>/dev/null || echo 000)
+            # curl prints the status (000 on a refused connection) and may exit
+            # non-zero; `|| true` keeps its own "000" output without the extra
+            # value an `|| echo 000` fallback would concatenate, and keeps the
+            # `set -e` shell from aborting the loop.
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/friendbot 2>/dev/null || true)
             if [ -n "$code" ] && [ "$code" != "000" ]; then
               up="yes"
               echo "Local Stellar network RPC is serving on :8000 (HTTP $code after $((i*2))s)."

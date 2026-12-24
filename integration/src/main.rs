@@ -170,7 +170,7 @@ fn run() -> Result<(), String> {
         &admin,
         "--reporter",
         &circle_id,
-        "--authorized",
+        "--allowed",
         "true",
     ])?;
 
