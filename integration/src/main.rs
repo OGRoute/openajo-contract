@@ -175,12 +175,16 @@ fn run() -> Result<(), String> {
     ])?;
 
     // --- Deploy a SAC token for USDC-equivalent ------------------------------
+    // Issue the classic asset from the funded admin account; a hard-coded
+    // issuer key is fragile (and the previous one was malformed, yielding an
+    // empty token id that broke every later call).
+    let asset = format!("INTEG:{admin}");
     let token_id = stellar(&[
         "contract",
         "asset",
         "deploy",
         "--asset",
-        "INTEG:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+        &asset,
         "--source",
         "integ-admin",
         "--network",
@@ -193,7 +197,7 @@ fn run() -> Result<(), String> {
             "asset",
             "id",
             "--asset",
-            "INTEG:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            &asset,
             "--network",
             NETWORK,
         ])
