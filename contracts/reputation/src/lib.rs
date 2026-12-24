@@ -11,19 +11,42 @@
 //! retained by the network, not deleted: a client restores the `RepV2(member)`
 //! ledger entry before reading. See `docs/design/reputation.md`.
 
+#[cfg(test)]
+extern crate std;
+
 mod errors;
 mod events;
 mod types;
 
-use errors::Error;
+use errors::{fail, Error};
+use soroban_sdk::xdr::ToXdr;
 use soroban_sdk::{
-    contract, contractimpl, panic_with_error, token, Address, Bytes, Env, Executable, String, Vec,
+    contract, contractimpl, token, Address, Bytes, BytesN, Env, Executable, String, Vec,
 };
 use ttl_helpers::{extend_instance, extend_persistent, extend_persistent_long};
-use types::{DataKey, Reputation, ReputationV1};
+use types::{
+    AttestationPayload, DataKey, Outcome, Reputation, ReputationAttestation, ReputationRecord,
+    ReputationTier, ReputationV1, TierThresholds,
+};
 
 /// Maximum number of members accepted by `get_reputations`.
 const MAX_BATCH: u32 = 50;
+
+/// Maximum number of records `get_history` returns in one call (#226).
+///
+/// A larger `limit` is clamped to this, so a caller can never ask for a page
+/// big enough to blow the read budget; walk the rest with `offset`.
+pub const MAX_HISTORY_PAGE: u32 = 100;
+
+/// Basis points in a whole (100 %): the divisor for every basis-point value
+/// here, the full history retention and the best possible score.
+pub const BPS_DENOMINATOR: u32 = 10_000;
+
+/// `BPS_DENOMINATOR` widened once for the `u64` weight arithmetic.
+const BPS: u64 = BPS_DENOMINATOR as u64;
+const DEFAULT_ATTESTATION_TTL_SECS: u64 = 86_400;
+const DEFAULT_SILVER_THRESHOLD: u32 = 7_000;
+const DEFAULT_GOLD_THRESHOLD: u32 = 9_000;
 
 #[contract]
 pub struct ReputationContract;
@@ -33,11 +56,113 @@ impl ReputationContract {
     /// Callable once by anyone; sets the admin who manages reporters.
     pub fn initialize(env: Env, admin: Address) {
         if env.storage().instance().has(&DataKey::Admin) {
-            panic_with_error!(&env, Error::AlreadyInitialized);
+            fail(&env, Error::AlreadyInitialized, "initialize", None);
         }
+
         env.storage().instance().set(&DataKey::Admin, &admin);
         extend_instance(&env);
         events::init(&env, &admin);
+    }
+
+    fn tier_thresholds(env: &Env) -> TierThresholds {
+        env.storage()
+            .instance()
+            .get(&DataKey::TierThresholds)
+            .unwrap_or(TierThresholds {
+                silver: DEFAULT_SILVER_THRESHOLD,
+                gold: DEFAULT_GOLD_THRESHOLD,
+            })
+    }
+
+    fn tier_for_score(thresholds: TierThresholds, score: u32) -> ReputationTier {
+        if score >= thresholds.gold {
+            ReputationTier::Gold
+        } else if score >= thresholds.silver {
+            ReputationTier::Silver
+        } else {
+            ReputationTier::Bronze
+        }
+    }
+
+    fn refresh_tier_for_member(env: &Env, member: &Address) -> ReputationTier {
+        let score = Self::score(env.clone(), member.clone());
+        let current = Self::tier_for_score(Self::tier_thresholds(env), score);
+        let key = DataKey::MemberTier(member.clone());
+        let previous = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or(ReputationTier::Bronze);
+        if previous != current {
+            events::tier_changed(env, member, &previous, &current, score);
+        }
+        env.storage().persistent().set(&key, &current);
+        Self::extend_record(env, &key);
+        current
+    }
+
+    /// Admin only: replace this contract's Wasm with `new_wasm_hash` (#31).
+    ///
+    /// `admin` must sign and match the stored admin, otherwise the call panics
+    /// with `NotAdmin` (or `NotInitialized` before setup). The hash must
+    /// already be uploaded to the ledger. Emits an `upgrade` event with the
+    /// new hash. The swap takes effect after this invocation returns
+    /// successfully; persistent reputation records stay in place. See
+    /// `docs/design/upgrades.md` for the upgrade policy.
+    #[allow(deprecated)]
+    pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) {
+        admin.require_auth();
+        let stored: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "upgrade", None));
+        if stored != admin {
+            fail(&env, Error::NotAdmin, "upgrade", None);
+        }
+        events::upgrade(&env, &new_wasm_hash);
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+    }
+
+    /// Admin only: propose `new_admin` as the next admin (#33). Requires
+    /// `admin` auth and `admin == stored admin` (`NotAdmin` otherwise). Emits
+    /// a `propose_admin` event. The stored admin does not change until
+    /// `new_admin` calls [`Self::accept_admin`].
+    pub fn propose_admin(env: Env, admin: Address, new_admin: Address) {
+        admin.require_auth();
+        let stored: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "propose_admin", None));
+        if stored != admin {
+            fail(&env, Error::NotAdmin, "propose_admin", None);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+        extend_instance(&env);
+        events::admin_proposed(&env, &new_admin);
+    }
+
+    /// Proposed admin only: accept the admin transfer and become the stored
+    /// admin (#33). Requires `new_admin` auth and a matching pending proposal
+    /// (`NotPendingAdmin` otherwise). Clears the proposal, updates the stored
+    /// admin, and emits an `accept_admin` event.
+    pub fn accept_admin(env: Env, new_admin: Address) {
+        new_admin.require_auth();
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .unwrap_or_else(|| fail(&env, Error::NotPendingAdmin, "accept_admin", None));
+        if pending != new_admin {
+            fail(&env, Error::NotPendingAdmin, "accept_admin", None);
+        }
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        env.storage().instance().remove(&DataKey::PendingAdmin);
+        extend_instance(&env);
+        events::admin_accepted(&env, &new_admin);
     }
 
     /// Admin only: allow or revoke a contract address as an outcome reporter.
@@ -51,13 +176,13 @@ impl ReputationContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "set_reporter", None));
         if stored != admin {
-            panic_with_error!(&env, Error::NotAdmin);
+            fail(&env, Error::NotAdmin, "set_reporter", None);
         }
         // Reject plain Stellar account addresses — they cannot invoke contracts.
         if matches!(reporter.executable(), Some(Executable::Account)) {
-            panic_with_error!(&env, Error::NotContractAddress);
+            fail(&env, Error::NotContractAddress, "set_reporter", None);
         }
         let key = DataKey::Reporter(reporter.clone());
         env.storage().persistent().set(&key, &allowed);
@@ -78,7 +203,7 @@ impl ReputationContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "set_record_ttl", None));
         admin.require_auth();
         env.storage()
             .instance()
@@ -93,29 +218,187 @@ impl ReputationContract {
         env.storage().instance().get(&DataKey::RecordTtl)
     }
 
+    /// Admin only: configure the Ed25519 public key for an external attestation
+    /// signer. The corresponding private key must remain off-chain.
+    pub fn set_attestor_key(env: Env, key: BytesN<32>) {
+        Self::get_admin(env.clone()).require_auth();
+        env.storage().instance().set(&DataKey::AttestorKey, &key);
+        extend_instance(&env);
+    }
+
+    /// Admin only: set the lifetime of new attestations in seconds.
+    pub fn set_attestation_ttl(env: Env, ttl_secs: u64) {
+        Self::get_admin(env.clone()).require_auth();
+        if ttl_secs == 0 {
+            fail(
+                &env,
+                Error::InvalidAttestationTtl,
+                "set_attestation_ttl",
+                None,
+            );
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::AttestationTtl, &ttl_secs);
+        extend_instance(&env);
+    }
+
+    /// Anyone: get the canonical payload that the configured signer must sign.
+    ///
+    /// `issued_at` must be current or in the past, and the payload must still
+    /// be within its validity window when this method is called.
+    pub fn attestation_payload(env: Env, member: Address, issued_at: u64) -> AttestationPayload {
+        let payload = Self::build_attestation_payload(&env, member, issued_at);
+        if let Err(error) = Self::validate_attestation_window(&env, &payload) {
+            fail(&env, error, "attestation_payload", Some(&payload.member));
+        }
+        payload
+    }
+
+    /// Anyone: verify an external signature and package it as an attestation.
+    ///
+    /// The signature is over the XDR serialization of `payload`, as returned
+    /// by `attestation_payload`. A contract can call `verify_attestation`
+    /// before trusting the score.
+    pub fn issue_attestation(
+        env: Env,
+        payload: AttestationPayload,
+        signature: BytesN<64>,
+    ) -> ReputationAttestation {
+        if let Err(error) = Self::validate_attestation_window(&env, &payload) {
+            fail(&env, error, "issue_attestation", Some(&payload.member));
+        }
+        let key = Self::attestor_key(&env);
+        let current_score = Self::score(env.clone(), payload.member.clone());
+        if payload.contract != env.current_contract_address() || payload.score != current_score {
+            fail(
+                &env,
+                Error::InvalidAttestation,
+                "issue_attestation",
+                Some(&payload.member),
+            );
+        }
+        env.crypto()
+            .ed25519_verify(&key, &payload.clone().to_xdr(&env), &signature);
+        ReputationAttestation { payload, signature }
+    }
+
+    /// Anyone: validate an attestation's domain, expiry and Ed25519 signature.
+    ///
+    /// Invalid or expired payload fields return `false`; an invalid
+    /// cryptographic signature aborts verification.
+    pub fn verify_attestation(env: Env, attestation: ReputationAttestation) -> bool {
+        let payload = &attestation.payload;
+        let now = env.ledger().timestamp();
+        if payload.contract != env.current_contract_address()
+            || payload.score > BPS_DENOMINATOR
+            || payload.issued_at > now
+            || payload.expires_at <= now
+            || payload.expires_at <= payload.issued_at
+        {
+            return false;
+        }
+        let key = Self::attestor_key(&env);
+        env.crypto()
+            .ed25519_verify(&key, &payload.to_xdr(&env), &attestation.signature);
+        true
+    }
+
     /// Authorized reporters only: record a cleanly completed circle.
     /// `context` is the reporting circle's id (0 when a reporter has none).
     pub fn report_completion(env: Env, reporter: Address, member: Address, context: u64) {
         Self::authorize_reporter(&env, &reporter);
-        let mut rep = Self::get_reputation(env.clone(), member.clone());
-        Self::weight(&env, &member, &rep, true);
-        rep.completed += 1;
-        rep.last_completed_at = Some(env.ledger().timestamp());
-        Self::write_rep(&env, &member, &rep);
-        events::completion(&env, &member, context);
+        Self::record_completion(&env, &member, context);
     }
 
     /// Authorized reporters only: record a default.
     /// `context` is the reporting circle's id (0 when a reporter has none).
     pub fn report_default(env: Env, reporter: Address, member: Address, context: u64) {
         Self::authorize_reporter(&env, &reporter);
-        let mut rep = Self::get_reputation(env.clone(), member.clone());
-        Self::weight(&env, &member, &rep, false);
-        rep.defaulted += 1;
-        rep.last_defaulted_at = Some(env.ledger().timestamp());
-        Self::write_rep(&env, &member, &rep);
-        Self::slash(&env, &member);
-        events::defaulted(&env, &member, context);
+        Self::record_default(&env, &member, context);
+    }
+
+    /// Authorized reporters only: record a cleanly completed circle for every
+    /// address in `members`, in one call (#225).
+    ///
+    /// Identical in effect to calling [`report_completion`](Self::report_completion)
+    /// once per member — same counters, same history records, same
+    /// `(rep, complete)` event per member — but the reporter is authorized once
+    /// and the contract is invoked once, which is what a circle's settlement
+    /// needs when it reports a whole circle at completion.
+    ///
+    /// A repeated address is counted once per occurrence, exactly as repeated
+    /// single calls would be. An empty `members` records nothing. The batch is
+    /// deliberately uncapped: the work is one write per member and the real
+    /// bound is the transaction's resource limit, the same bound the
+    /// equivalent sequence of single calls already has.
+    pub fn batch_report_completion(
+        env: Env,
+        reporter: Address,
+        members: Vec<Address>,
+        context: u64,
+    ) {
+        Self::authorize_reporter(&env, &reporter);
+        for member in members.iter() {
+            Self::record_completion(&env, &member, context);
+        }
+    }
+
+    /// Authorized reporters only: record a default for every address in
+    /// `members`, in one call (#225). The batch counterpart of
+    /// [`report_default`](Self::report_default); see
+    /// [`batch_report_completion`](Self::batch_report_completion) for the
+    /// semantics, which are the same.
+    pub fn batch_report_default(env: Env, reporter: Address, members: Vec<Address>, context: u64) {
+        Self::authorize_reporter(&env, &reporter);
+        for member in members.iter() {
+            Self::record_default(&env, &member, context);
+        }
+    }
+
+    /// Authorized reporter only: record that `member` shared one circle with
+    /// every address in `co_members`. Repeated reports for the same reporter,
+    /// circle context and pair are ignored.
+    pub fn record_co_memberships(
+        env: Env,
+        reporter: Address,
+        member: Address,
+        co_members: Vec<Address>,
+        context: u64,
+    ) {
+        Self::authorize_reporter(&env, &reporter);
+        for co_member in co_members.iter() {
+            if member == co_member {
+                fail(
+                    &env,
+                    Error::SameCoMember,
+                    "record_co_memberships",
+                    Some(&member),
+                );
+            }
+            let seen = DataKey::ReportedCoMembership(
+                reporter.clone(),
+                context,
+                member.clone(),
+                co_member.clone(),
+            );
+            if env.storage().persistent().has(&seen) {
+                extend_persistent_long(&env, &seen);
+                continue;
+            }
+            let reverse = DataKey::ReportedCoMembership(
+                reporter.clone(),
+                context,
+                co_member.clone(),
+                member.clone(),
+            );
+            env.storage().persistent().set(&seen, &true);
+            extend_persistent_long(&env, &seen);
+            env.storage().persistent().set(&reverse, &true);
+            extend_persistent_long(&env, &reverse);
+            Self::record_co_member(&env, &member, &co_member);
+            Self::record_co_member(&env, &co_member, &member);
+        }
     }
 
     /// Admin only: overwrite a member's counters to correct a reporting error.
@@ -128,7 +411,7 @@ impl ReputationContract {
             .storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "correct", Some(&member)));
         admin.require_auth();
         let before = Self::get_reputation(env.clone(), member.clone());
         let after = Reputation {
@@ -141,6 +424,7 @@ impl ReputationContract {
             .persistent()
             .remove(&DataKey::Weighted(member.clone()));
         Self::write_rep(&env, &member, &after);
+        Self::refresh_tier_for_member(&env, &member);
         events::correction(&env, &member, &before, &after, &reason_hash);
     }
 
@@ -148,8 +432,8 @@ impl ReputationContract {
     /// A missing setting preserves the original equal-weight calculation.
     pub fn set_decay(env: Env, retained_bps: u32) {
         Self::get_admin(env.clone()).require_auth();
-        if retained_bps > 10_000 {
-            panic_with_error!(&env, Error::InvalidDecay);
+        if retained_bps > BPS_DENOMINATOR {
+            fail(&env, Error::InvalidDecay, "set_decay", None);
         }
         env.storage().instance().set(&DataKey::Decay, &retained_bps);
         extend_instance(&env);
@@ -160,7 +444,41 @@ impl ReputationContract {
         env.storage()
             .instance()
             .get(&DataKey::Decay)
-            .unwrap_or(10_000)
+            .unwrap_or(BPS_DENOMINATOR)
+    }
+
+    /// Admin only: configure the minimum scores for Silver and Gold.
+    pub fn set_tier_thresholds(env: Env, silver: u32, gold: u32) {
+        Self::get_admin(env.clone()).require_auth();
+        if silver >= gold || gold > BPS_DENOMINATOR {
+            fail(
+                &env,
+                Error::InvalidTierThresholds,
+                "set_tier_thresholds",
+                None,
+            );
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::TierThresholds, &TierThresholds { silver, gold });
+        extend_instance(&env);
+        events::tier_thresholds_set(&env, silver, gold);
+    }
+
+    /// Anyone: the current score thresholds, defaulting to 7,000/9,000 bps.
+    pub fn get_tier_thresholds(env: Env) -> TierThresholds {
+        Self::tier_thresholds(&env)
+    }
+
+    /// Anyone: the member's current reputation tier.
+    pub fn get_tier(env: Env, member: Address) -> ReputationTier {
+        Self::tier_for_score(Self::tier_thresholds(&env), Self::score(env, member))
+    }
+
+    /// Anyone: persist a tier change caused by a threshold update and emit its
+    /// event. Score-changing contract calls also refresh tiers automatically.
+    pub fn refresh_tier(env: Env, member: Address) -> ReputationTier {
+        Self::refresh_tier_for_member(&env, &member)
     }
 
     fn weights(env: &Env, member: &Address, rep: &Reputation) -> (u64, u64) {
@@ -170,8 +488,8 @@ impl ReputationContract {
             pair
         } else {
             (
-                u64::from(rep.completed) * 10_000,
-                u64::from(rep.defaulted) * 10_000,
+                u64::from(rep.completed) * BPS,
+                u64::from(rep.defaulted) * BPS,
             )
         }
     }
@@ -179,13 +497,13 @@ impl ReputationContract {
     fn weight(env: &Env, member: &Address, rep: &Reputation, good: bool) {
         let factor = u64::from(Self::decay(env.clone()));
         let key = DataKey::Weighted(member.clone());
-        if factor == 10_000 && !env.storage().persistent().has(&key) {
+        if factor == BPS && !env.storage().persistent().has(&key) {
             return;
         }
         let (yes, no) = Self::weights(env, member, rep);
         let pair = (
-            yes * factor / 10_000 + u64::from(good) * 10_000,
-            no * factor / 10_000 + u64::from(!good) * 10_000,
+            yes * factor / BPS + u64::from(good) * BPS,
+            no * factor / BPS + u64::from(!good) * BPS,
         );
         env.storage().persistent().set(&key, &pair);
         Self::extend_record(env, &key);
@@ -196,10 +514,10 @@ impl ReputationContract {
     pub fn configure_staking(env: Env, asset: Address, treasury: Address, unit: i128) {
         Self::get_admin(env.clone()).require_auth();
         if unit <= 0 {
-            panic_with_error!(&env, Error::InvalidAmount);
+            fail(&env, Error::InvalidAmount, "configure_staking", None);
         }
         if env.storage().instance().has(&DataKey::StakeConfig) {
-            panic_with_error!(&env, Error::StakeConfigured);
+            fail(&env, Error::StakeConfigured, "configure_staking", None);
         }
         env.storage()
             .instance()
@@ -211,7 +529,91 @@ impl ReputationContract {
         env.storage()
             .instance()
             .get(&DataKey::StakeConfig)
-            .unwrap_or_else(|| panic_with_error!(env, Error::StakingDisabled))
+            .unwrap_or_else(|| fail(env, Error::StakingDisabled, "config", None))
+    }
+
+    fn attestor_key(env: &Env) -> BytesN<32> {
+        env.storage()
+            .instance()
+            .get(&DataKey::AttestorKey)
+            .unwrap_or_else(|| fail(env, Error::AttestorKeyNotSet, "attestor_key", None))
+    }
+
+    fn record_co_member(env: &Env, member: &Address, co_member: &Address) {
+        let pair_key = DataKey::SharedCircles(member.clone(), co_member.clone());
+        let shared: u32 = env.storage().persistent().get(&pair_key).unwrap_or(0);
+        let next_shared = shared.checked_add(1).unwrap_or_else(|| {
+            fail(
+                env,
+                Error::SocialGraphOverflow,
+                "record_co_member",
+                Some(member),
+            )
+        });
+        env.storage().persistent().set(&pair_key, &next_shared);
+        extend_persistent_long(env, &pair_key);
+
+        let index_key = DataKey::CoMemberIndex(member.clone(), co_member.clone());
+        if !env.storage().persistent().has(&index_key) {
+            let count_key = DataKey::CoMemberCount(member.clone());
+            let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+            let next_count = count.checked_add(1).unwrap_or_else(|| {
+                fail(
+                    env,
+                    Error::SocialGraphOverflow,
+                    "record_co_member",
+                    Some(member),
+                )
+            });
+            let at_key = DataKey::CoMemberAt(member.clone(), count);
+            env.storage().persistent().set(&at_key, co_member);
+            extend_persistent_long(env, &at_key);
+            env.storage().persistent().set(&count_key, &next_count);
+            extend_persistent_long(env, &count_key);
+            env.storage().persistent().set(&index_key, &true);
+            extend_persistent_long(env, &index_key);
+        } else {
+            extend_persistent_long(env, &index_key);
+        }
+    }
+
+    fn build_attestation_payload(env: &Env, member: Address, issued_at: u64) -> AttestationPayload {
+        let ttl = env
+            .storage()
+            .instance()
+            .get(&DataKey::AttestationTtl)
+            .unwrap_or(DEFAULT_ATTESTATION_TTL_SECS);
+        let expires_at = issued_at.checked_add(ttl).unwrap_or_else(|| {
+            fail(
+                env,
+                Error::InvalidAttestation,
+                "build_attestation_payload",
+                Some(&member),
+            )
+        });
+        AttestationPayload {
+            contract: env.current_contract_address(),
+            score: Self::score(env.clone(), member.clone()),
+            member,
+            issued_at,
+            expires_at,
+        }
+    }
+
+    fn validate_attestation_window(env: &Env, payload: &AttestationPayload) -> Result<(), Error> {
+        let now = env.ledger().timestamp();
+        let ttl = env
+            .storage()
+            .instance()
+            .get(&DataKey::AttestationTtl)
+            .unwrap_or(DEFAULT_ATTESTATION_TTL_SECS);
+        if payload.issued_at > now || payload.expires_at != payload.issued_at.saturating_add(ttl) {
+            return Err(Error::InvalidAttestation);
+        }
+        if now >= payload.expires_at {
+            return Err(Error::AttestationExpired);
+        }
+        Ok(())
     }
 
     fn position(env: &Env, member: &Address) -> (i128, u64) {
@@ -239,13 +641,13 @@ impl ReputationContract {
     pub fn stake(env: Env, member: Address, amount: i128) {
         member.require_auth();
         if amount <= 0 {
-            panic_with_error!(&env, Error::InvalidAmount);
+            fail(&env, Error::InvalidAmount, "stake", Some(&member));
         }
         let (asset, _, _) = Self::config(&env);
         let total = Self::position(&env, &member)
             .0
             .checked_add(amount)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::InvalidAmount));
+            .unwrap_or_else(|| fail(&env, Error::InvalidAmount, "stake", Some(&member)));
         Self::save_stake(
             &env,
             &member,
@@ -253,6 +655,7 @@ impl ReputationContract {
             env.ledger().timestamp().saturating_add(604_800),
         );
         token::Client::new(&env, &asset).transfer(&member, env.current_contract_address(), &amount);
+        Self::refresh_tier_for_member(&env, &member);
     }
 
     /// Member only: withdraw up to the remaining balance after the lock.
@@ -260,10 +663,10 @@ impl ReputationContract {
         member.require_auth();
         let (balance, unlock) = Self::position(&env, &member);
         if amount <= 0 || amount > balance {
-            panic_with_error!(&env, Error::InvalidAmount);
+            fail(&env, Error::InvalidAmount, "unstake", Some(&member));
         }
         if env.ledger().timestamp() < unlock {
-            panic_with_error!(&env, Error::StakeLocked);
+            fail(&env, Error::StakeLocked, "unstake", Some(&member));
         }
         let (asset, _, _) = Self::config(&env);
         Self::save_stake(&env, &member, balance - amount, unlock);
@@ -272,6 +675,7 @@ impl ReputationContract {
             &member,
             &amount,
         );
+        Self::refresh_tier_for_member(&env, &member);
     }
 
     fn slash(env: &Env, member: &Address) {
@@ -300,13 +704,13 @@ impl ReputationContract {
     pub fn score(env: Env, member: Address) -> u32 {
         let (rep, balance, _) = Self::reputation_view(env.clone(), member.clone());
         let (yes, no) = Self::weights(&env, &member, &rep);
-        let base = (yes * 10_000).checked_div(yes + no).unwrap_or(0) as u32;
+        let base = (yes * BPS).checked_div(yes + no).unwrap_or(0) as u32;
         let boost = if balance > 0 {
             (balance / Self::config(&env).2).min(10) as u32 * 100
         } else {
             0
         };
-        (base + boost).min(10_000)
+        (base + boost).min(BPS_DENOMINATOR)
     }
 
     /// Anyone: circle join score in whole percentage points, rounded down.
@@ -351,11 +755,100 @@ impl ReputationContract {
     /// read as zeroes. Panics `BatchTooLarge` if `members` exceeds `MAX_BATCH`.
     pub fn get_reputations(env: Env, members: Vec<Address>) -> Vec<Reputation> {
         if members.len() > MAX_BATCH {
-            panic_with_error!(&env, Error::BatchTooLarge);
+            fail(&env, Error::BatchTooLarge, "get_reputations", None);
         }
         let mut out = Vec::new(&env);
         for member in members.iter() {
             out.push_back(Self::get_reputation(env.clone(), member));
+        }
+        out
+    }
+
+    /// Anyone: return the complete list of addresses that shared a circle with
+    /// `member`, in first-seen order.
+    pub fn get_co_members(env: Env, member: Address) -> Vec<Address> {
+        let count: u32 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::CoMemberCount(member.clone()))
+            .unwrap_or(0);
+        let mut members = Vec::new(&env);
+        for index in 0..count {
+            let key = DataKey::CoMemberAt(member.clone(), index);
+            let co_member: Address = env.storage().persistent().get(&key).unwrap_or_else(|| {
+                fail(
+                    &env,
+                    Error::SocialGraphIncomplete,
+                    "get_co_members",
+                    Some(&member),
+                )
+            });
+            extend_persistent_long(&env, &key);
+            members.push_back(co_member);
+        }
+        extend_persistent_long(&env, &DataKey::CoMemberCount(member));
+        members
+    }
+
+    /// Anyone: number of circles shared by `member` and `co_member`.
+    pub fn shared_circles(env: Env, member: Address, co_member: Address) -> u32 {
+        let key = DataKey::SharedCircles(member, co_member);
+        let count = env.storage().persistent().get(&key).unwrap_or(0);
+        if count > 0 {
+            extend_persistent_long(&env, &key);
+        }
+        count
+    }
+
+    /// Anyone: how many outcomes have been recorded for `member` (#226).
+    ///
+    /// 0 for an unknown member. This is the bound for paging through
+    /// [`get_history`](Self::get_history) with `offset`.
+    pub fn get_history_len(env: Env, member: Address) -> u32 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::HistLen(member))
+            .unwrap_or(0)
+    }
+
+    /// Anyone: one page of `member`'s recorded outcomes, oldest first (#226).
+    ///
+    /// `offset` is a 0-based index into the member's history and `limit` is
+    /// clamped to [`MAX_HISTORY_PAGE`] (100), so one call never returns more
+    /// than 100 records. Returns an empty vec for an unknown member, for an
+    /// `offset` at or past the end, and for a `limit` of 0.
+    ///
+    /// Each record read refreshes its TTL, like
+    /// [`get_reputation`](Self::get_reputation): a profile page that is read
+    /// keeps its own history live. Records are written by the report entry
+    /// points only; `correct` adjusts the counters and leaves history alone.
+    pub fn get_history(
+        env: Env,
+        member: Address,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<ReputationRecord> {
+        let mut out = Vec::new(&env);
+        let len_key = DataKey::HistLen(member.clone());
+        let len: u32 = env.storage().persistent().get(&len_key).unwrap_or(0);
+        if len == 0 || offset >= len {
+            return out;
+        }
+        Self::extend_record(&env, &len_key);
+        let capped = if limit > MAX_HISTORY_PAGE {
+            MAX_HISTORY_PAGE
+        } else {
+            limit
+        };
+        let end = core::cmp::min(len, offset.saturating_add(capped));
+        let mut i = offset;
+        while i < end {
+            let key = DataKey::HistRec(member.clone(), i);
+            if let Some(rec) = env.storage().persistent().get::<_, ReputationRecord>(&key) {
+                Self::extend_record(&env, &key);
+                out.push_back(rec);
+            }
+            i += 1;
         }
         out
     }
@@ -371,7 +864,7 @@ impl ReputationContract {
         env.storage()
             .instance()
             .get(&DataKey::Admin)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized))
+            .unwrap_or_else(|| fail(&env, Error::NotInitialized, "get_admin", None))
     }
 
     /// Invoker auth (the reporter contract authorizes its own call) plus the
@@ -381,11 +874,63 @@ impl ReputationContract {
         let key = DataKey::Reporter(reporter.clone());
         let allowed: bool = env.storage().persistent().get(&key).unwrap_or(false);
         if !allowed {
-            panic_with_error!(env, Error::NotReporter);
+            fail(env, Error::NotReporter, "authorize_reporter", None);
         }
         // An allow-listed reporter that keeps reporting stays live; a revoked
         // or unused flag is allowed to expire.
         extend_persistent(env, &key);
+    }
+
+    /// Apply one completion to a member's counters and history. The caller
+    /// has already authorized the reporter.
+    fn record_completion(env: &Env, member: &Address, context: u64) {
+        let mut rep = Self::get_reputation(env.clone(), member.clone());
+        Self::weight(env, member, &rep, true);
+        rep.completed += 1;
+        let now = env.ledger().timestamp();
+        rep.last_completed_at = Some(now);
+        Self::write_rep(env, member, &rep);
+        Self::append_history(env, member, Outcome::Completed, context, now);
+        // #353: update the member's tier (emits a `tier` event on change)
+        // before the outcome event, for all report paths including batch.
+        Self::refresh_tier_for_member(env, member);
+        events::completion(env, member, context);
+    }
+
+    /// Apply one default to a member's counters and history. The caller has
+    /// already authorized the reporter.
+    fn record_default(env: &Env, member: &Address, context: u64) {
+        let mut rep = Self::get_reputation(env.clone(), member.clone());
+        Self::weight(env, member, &rep, false);
+        rep.defaulted += 1;
+        let now = env.ledger().timestamp();
+        rep.last_defaulted_at = Some(now);
+        Self::write_rep(env, member, &rep);
+        Self::append_history(env, member, Outcome::Defaulted, context, now);
+        Self::slash(env, member);
+        // #353: update the member's tier (emits a `tier` event on change)
+        // before the outcome event, for all report paths including batch.
+        Self::refresh_tier_for_member(env, member);
+        events::defaulted(env, member, context);
+    }
+
+    /// Append one record to a member's history and bump the stored length
+    /// (#226). Both writes extend their TTL, like every other record here.
+    fn append_history(env: &Env, member: &Address, outcome: Outcome, context: u64, at: u64) {
+        let len_key = DataKey::HistLen(member.clone());
+        let len: u32 = env.storage().persistent().get(&len_key).unwrap_or(0);
+        let rec_key = DataKey::HistRec(member.clone(), len);
+        env.storage().persistent().set(
+            &rec_key,
+            &ReputationRecord {
+                outcome,
+                context,
+                at,
+            },
+        );
+        Self::extend_record(env, &rec_key);
+        env.storage().persistent().set(&len_key, &(len + 1));
+        Self::extend_record(env, &len_key);
     }
 
     fn write_rep(env: &Env, member: &Address, rep: &Reputation) {
@@ -412,6 +957,15 @@ impl ReputationContract {
 }
 
 mod test;
+
+#[cfg(test)]
+mod test_attestation;
+
+#[cfg(test)]
+mod test_tiers;
+
+#[cfg(test)]
+mod test_social_graph;
 
 #[cfg(test)]
 mod test_events;

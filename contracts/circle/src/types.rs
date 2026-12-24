@@ -1,5 +1,42 @@
 use soroban_sdk::{contracttype, Address, Bytes, BytesN};
 
+/// Common payout intervals, resolved to seconds when a circle is created.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PayoutSchedule {
+    Weekly,
+    Biweekly,
+    Monthly,
+    Custom(u64),
+}
+
+/// Slash fraction applied to successive missed contributions.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PenaltyEscalation {
+    pub base_bps: u32,
+    pub step_bps: u32,
+    pub cap_bps: u32,
+}
+
+/// Early contribution reward configuration for a circle.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EarlyBonus {
+    /// Reward window cutoff as a percentage of the cycle period (1–100).
+    pub deadline_percent: u32,
+    /// Bonus as a fraction of the member's contribution (1–10,000 bps).
+    pub bonus_bps: u32,
+}
+
+/// Admin-managed named set of circle creation parameters.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CircleTemplate {
+    pub name: Bytes,
+    pub params: CircleParams,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub struct GlobalConfig {
@@ -157,6 +194,19 @@ pub struct Circle {
     /// Optional parent circle id linking this child to a group circle.
     /// `None` for standalone circles.
     pub parent_circle_id: Option<u32>,
+    /// Seconds after `settle_cycle` during which any member may call
+    /// `dispute_settlement`. 0 disables the dispute window entirely.
+    pub dispute_window_secs: u64,
+    /// Fraction of a missed contribution taken from the member's deposit at
+    /// settlement, in basis points (#228). 10 000 = the whole contribution,
+    /// which is the default and the behaviour before this field existed;
+    /// 5 000 = half; 0 = no slash at all. Capped at
+    /// [`MAX_SLASH_BPS`](crate::MAX_SLASH_BPS).
+    pub slash_bps: u32,
+    /// How long after receiving the pot a member must stay in the circle
+    /// before they may `leave`, in seconds (#227). 0 = no lock. See
+    /// [`MemberState::received_at`].
+    pub post_payout_lock_secs: u64,
 }
 
 /// Arguments to `create_circle` other than the creator. Same rules as the
@@ -186,6 +236,56 @@ pub struct CircleParams {
     /// See [`Circle::join_deadline`] (#35). Must be in the future. `None` = no
     /// deadline.
     pub join_deadline: Option<u64>,
+    /// See [`Circle::slash_bps`]. 10 000 = slash the full missed
+    /// contribution (#228).
+    pub slash_bps: u32,
+    /// See [`Circle::post_payout_lock_secs`]. 0 = no lock (#227).
+    pub post_payout_lock_secs: u64,
+}
+
+/// Where an anchor deposit stands (#341).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AnchorDepositStatus {
+    /// Opened by the anchor and waiting for the fiat side to complete.
+    Pending,
+    /// The anchor confirmed it and the member was credited.
+    Confirmed,
+    /// The timeout passed without a confirmation; it can no longer be confirmed.
+    Expired,
+}
+
+/// A contribution an anchor has promised to fund once a member's fiat deposit
+/// (SEP-24 or SEP-31) completes off-chain (#341). The contract holds no funds
+/// for it while it is pending: the tokens are pulled from the anchor on
+/// confirmation, so a deposit that times out needs no refund.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AnchorDeposit {
+    pub anchor: Address,
+    pub circle_id: u32,
+    /// The member the contribution will be credited to.
+    pub member: Address,
+    /// The circle's contribution when the deposit was opened.
+    pub amount: i128,
+    pub opened_at: u64,
+    /// The last second the anchor may confirm (inclusive).
+    pub expires_at: u64,
+    pub status: AnchorDepositStatus,
+}
+
+/// Extended settings for creating an auto-renewable circle.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecurringCircleParams {
+    pub circle: CircleParams,
+    pub grace_secs: u64,
+    pub meta: Option<BytesN<32>>,
+    pub start_at: u64,
+    pub auto_settle: bool,
+    pub randomize_order: bool,
+    pub keeper_reward_bps: u32,
+    pub auto_renew: bool,
 }
 
 #[contracttype]
@@ -215,6 +315,11 @@ pub struct MemberState {
     pub prepaid_cycles: u32,
     /// Optional referrer address stored at join time for referral payouts.
     pub referrer: Option<Address>,
+    /// Ledger timestamp when this member's turn was consumed — when they
+    /// were paid the pot, or when `force_skip_cycle` forfeited their turn
+    /// (#227). 0 while `received` is false. The circle's
+    /// `post_payout_lock_secs` is measured from here.
+    pub received_at: u64,
 }
 
 /// Mirror of the `reputation` contract's `Reputation` record, returned by
@@ -242,9 +347,12 @@ impl MemberState {
             exited: false,
             prepaid_cycles: 0,
             referrer: None,
+            received_at: 0,
         }
     }
 
+    /// State of a member who joined with `deposit` escrowed and a `referrer`
+    /// recorded for referral payouts (#272).
     pub fn new_with_referrer(deposit: i128, referrer: Address) -> Self {
         Self {
             deposit_remaining: deposit,
@@ -254,6 +362,7 @@ impl MemberState {
             exited: false,
             prepaid_cycles: 0,
             referrer: Some(referrer),
+            received_at: 0,
         }
     }
 

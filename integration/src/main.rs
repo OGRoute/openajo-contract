@@ -60,9 +60,30 @@ fn run() -> Result<(), String> {
     println!("Local Stellar network available. Running integration test...");
 
     // --- Generate identities ------------------------------------------------
-    stellar(&["keys", "generate", "--overwrite", "integ-admin", "--network", NETWORK])?;
-    stellar(&["keys", "generate", "--overwrite", "integ-member-a", "--network", NETWORK])?;
-    stellar(&["keys", "generate", "--overwrite", "integ-member-b", "--network", NETWORK])?;
+    stellar(&[
+        "keys",
+        "generate",
+        "--overwrite",
+        "integ-admin",
+        "--network",
+        NETWORK,
+    ])?;
+    stellar(&[
+        "keys",
+        "generate",
+        "--overwrite",
+        "integ-member-a",
+        "--network",
+        NETWORK,
+    ])?;
+    stellar(&[
+        "keys",
+        "generate",
+        "--overwrite",
+        "integ-member-b",
+        "--network",
+        NETWORK,
+    ])?;
 
     let admin = stellar(&["keys", "address", "integ-admin"])?;
     let member_a = stellar(&["keys", "address", "integ-member-a"])?;
@@ -80,51 +101,101 @@ fn run() -> Result<(), String> {
     let circle_wasm = format!("{WASM_DIR}/circle.wasm");
 
     let rep_id = stellar(&[
-        "contract", "deploy",
-        "--wasm", &rep_wasm,
-        "--source", "integ-admin",
-        "--network", NETWORK,
+        "contract",
+        "deploy",
+        "--wasm",
+        &rep_wasm,
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
     ])?;
     println!("reputation deployed: {rep_id}");
 
     let circle_id = stellar(&[
-        "contract", "deploy",
-        "--wasm", &circle_wasm,
-        "--source", "integ-admin",
-        "--network", NETWORK,
+        "contract",
+        "deploy",
+        "--wasm",
+        &circle_wasm,
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
     ])?;
     println!("circle deployed: {circle_id}");
 
     // --- Initialize -----------------------------------------------------------
     stellar(&[
-        "contract", "invoke", "--id", &rep_id,
-        "--source", "integ-admin", "--network", NETWORK,
-        "--", "initialize", "--admin", &admin,
+        "contract",
+        "invoke",
+        "--id",
+        &rep_id,
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
+        "--",
+        "initialize",
+        "--admin",
+        &admin,
     ])?;
     stellar(&[
-        "contract", "invoke", "--id", &circle_id,
-        "--source", "integ-admin", "--network", NETWORK,
-        "--", "initialize", "--admin", &admin, "--reputation", &rep_id,
+        "contract",
+        "invoke",
+        "--id",
+        &circle_id,
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
+        "--",
+        "initialize",
+        "--admin",
+        &admin,
+        "--reputation",
+        &rep_id,
     ])?;
     stellar(&[
-        "contract", "invoke", "--id", &rep_id,
-        "--source", "integ-admin", "--network", NETWORK,
-        "--", "set_reporter", "--admin", &admin, "--reporter", &circle_id, "--authorized", "true",
+        "contract",
+        "invoke",
+        "--id",
+        &rep_id,
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
+        "--",
+        "set_reporter",
+        "--admin",
+        &admin,
+        "--reporter",
+        &circle_id,
+        "--authorized",
+        "true",
     ])?;
 
     // --- Deploy a SAC token for USDC-equivalent ------------------------------
     let token_id = stellar(&[
-        "contract", "asset", "deploy",
-        "--asset", "INTEG:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
-        "--source", "integ-admin",
-        "--network", NETWORK,
+        "contract",
+        "asset",
+        "deploy",
+        "--asset",
+        "INTEG:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
     ])
     .unwrap_or_else(|_| {
         // May already exist; retrieve the address.
         stellar(&[
-            "contract", "asset", "id",
-            "--asset", "INTEG:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
-            "--network", NETWORK,
+            "contract",
+            "asset",
+            "id",
+            "--asset",
+            "INTEG:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+            "--network",
+            NETWORK,
         ])
         .unwrap_or_default()
     });
@@ -133,36 +204,76 @@ fn run() -> Result<(), String> {
     // Mint 10_000 units to each member.
     for addr in [&member_a, &member_b] {
         stellar(&[
-            "contract", "invoke", "--id", &token_id,
-            "--source", "integ-admin", "--network", NETWORK,
-            "--", "mint", "--to", addr, "--amount", "10000",
+            "contract",
+            "invoke",
+            "--id",
+            &token_id,
+            "--source",
+            "integ-admin",
+            "--network",
+            NETWORK,
+            "--",
+            "mint",
+            "--to",
+            addr,
+            "--amount",
+            "10000",
         ])?;
     }
 
     // --- Create a 2-member circle (contribution=100, deposit=150, period=3600) -
     let circle_num = stellar(&[
-        "contract", "invoke", "--id", &circle_id,
-        "--source", "integ-member-a", "--network", NETWORK,
-        "--", "create_circle",
-        "--creator", &member_a,
-        "--token", &token_id,
-        "--contribution", "100",
-        "--deposit", "150",
-        "--size", "2",
-        "--period_secs", "3600",
-        "--meta", "null",
-        "--start_at", "0",
-        "--auto_settle", "false",
-        "--randomize_order", "false",
-        "--keeper_reward_bps", "0",
+        "contract",
+        "invoke",
+        "--id",
+        &circle_id,
+        "--source",
+        "integ-member-a",
+        "--network",
+        NETWORK,
+        "--",
+        "create_circle",
+        "--creator",
+        &member_a,
+        "--token",
+        &token_id,
+        "--contribution",
+        "100",
+        "--deposit",
+        "150",
+        "--size",
+        "2",
+        "--period_secs",
+        "3600",
+        "--meta",
+        "null",
+        "--start_at",
+        "0",
+        "--auto_settle",
+        "false",
+        "--randomize_order",
+        "false",
+        "--keeper_reward_bps",
+        "0",
     ])?;
     println!("circle id: {circle_num}");
 
     // --- member_b joins -------------------------------------------------------
     stellar(&[
-        "contract", "invoke", "--id", &circle_id,
-        "--source", "integ-member-b", "--network", NETWORK,
-        "--", "join", "--circle_id", &circle_num, "--member", &member_b,
+        "contract",
+        "invoke",
+        "--id",
+        &circle_id,
+        "--source",
+        "integ-member-b",
+        "--network",
+        NETWORK,
+        "--",
+        "join",
+        "--circle_id",
+        &circle_num,
+        "--member",
+        &member_b,
     ])?;
     println!("member_b joined; circle is now Active");
 
@@ -174,41 +285,94 @@ fn run() -> Result<(), String> {
     // Both members contribute.
     for (src, addr) in [("integ-member-a", &member_a), ("integ-member-b", &member_b)] {
         stellar(&[
-            "contract", "invoke", "--id", &circle_id,
-            "--source", src, "--network", NETWORK,
-            "--", "contribute", "--circle_id", &circle_num, "--member", addr,
+            "contract",
+            "invoke",
+            "--id",
+            &circle_id,
+            "--source",
+            src,
+            "--network",
+            NETWORK,
+            "--",
+            "contribute",
+            "--circle_id",
+            &circle_num,
+            "--member",
+            addr,
         ])?;
         println!("{src} contributed");
     }
 
     // --- Settle cycle 0 -------------------------------------------------------
     stellar(&[
-        "contract", "invoke", "--id", &circle_id,
-        "--source", "integ-admin", "--network", NETWORK,
-        "--", "settle_cycle", "--circle_id", &circle_num, "--keeper", &admin,
+        "contract",
+        "invoke",
+        "--id",
+        &circle_id,
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
+        "--",
+        "settle_cycle",
+        "--circle_id",
+        &circle_num,
+        "--keeper",
+        &admin,
     ])?;
     println!("cycle 0 settled");
 
     // --- Both contribute for cycle 1, then settle to completion ---------------
     for (src, addr) in [("integ-member-a", &member_a), ("integ-member-b", &member_b)] {
         stellar(&[
-            "contract", "invoke", "--id", &circle_id,
-            "--source", src, "--network", NETWORK,
-            "--", "contribute", "--circle_id", &circle_num, "--member", addr,
+            "contract",
+            "invoke",
+            "--id",
+            &circle_id,
+            "--source",
+            src,
+            "--network",
+            NETWORK,
+            "--",
+            "contribute",
+            "--circle_id",
+            &circle_num,
+            "--member",
+            addr,
         ])?;
     }
     stellar(&[
-        "contract", "invoke", "--id", &circle_id,
-        "--source", "integ-admin", "--network", NETWORK,
-        "--", "settle_cycle", "--circle_id", &circle_num, "--keeper", &admin,
+        "contract",
+        "invoke",
+        "--id",
+        &circle_id,
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
+        "--",
+        "settle_cycle",
+        "--circle_id",
+        &circle_num,
+        "--keeper",
+        &admin,
     ])?;
     println!("cycle 1 settled; circle should be Completed");
 
     // --- Assert circle status -------------------------------------------------
     let status_json = stellar(&[
-        "contract", "invoke", "--id", &circle_id,
-        "--source", "integ-admin", "--network", NETWORK,
-        "--", "get_circle", "--circle_id", &circle_num,
+        "contract",
+        "invoke",
+        "--id",
+        &circle_id,
+        "--source",
+        "integ-admin",
+        "--network",
+        NETWORK,
+        "--",
+        "get_circle",
+        "--circle_id",
+        &circle_num,
     ])?;
     println!("circle state: {status_json}");
     if !status_json.contains("Completed") {
@@ -218,9 +382,18 @@ fn run() -> Result<(), String> {
     // --- Assert member stats --------------------------------------------------
     for addr in [&member_a, &member_b] {
         let stats = stellar(&[
-            "contract", "invoke", "--id", &circle_id,
-            "--source", "integ-admin", "--network", NETWORK,
-            "--", "get_member_stats", "--member", addr,
+            "contract",
+            "invoke",
+            "--id",
+            &circle_id,
+            "--source",
+            "integ-admin",
+            "--network",
+            NETWORK,
+            "--",
+            "get_member_stats",
+            "--member",
+            addr,
         ])?;
         println!("stats for {addr}: {stats}");
         if !stats.contains("\"circles_joined\":1") && !stats.contains("circles_joined") {

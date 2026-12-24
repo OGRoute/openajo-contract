@@ -117,3 +117,28 @@ the real maximum and bounding the cost is
 [issue #2](https://github.com/OGRoute/openajo-contract/issues/2), labelled
 `needs design` because the fix (fewer passes, cached state, or paginated
 settlement) needs agreeing before implementation.
+
+## Late contributions and the cycle deadline (#27)
+
+A cycle's payment window opens at the circle's start and its nominal deadline is
+`started_at + (current_cycle + 1) * period_secs` (the value returned by the
+`cycle_deadline` view). A member who has not paid by the deadline is *eligible*
+to be slashed, but the slash only happens when someone cranks `settle_cycle`,
+which itself cannot run until the deadline **plus** the circle's `grace_secs`
+has passed.
+
+**Policy: contributions are accepted until the cycle is settled — an explicit
+grace mechanism, not crank-order luck.** `contribute` (and `contribute_for`)
+deliberately do not reject a payment made after the deadline. The window a
+member can pay in is bounded and deterministic in the way that matters: once
+`settle_cycle` closes the cycle, the member's `paid`/`defaulted` state for that
+cycle is fixed and any further payment for it is rejected (`AlreadyPaid` or, if
+the circle has completed, `BadStatus`). The grace period exists precisely so a
+member who is a little late is not slashed; honouring a late-but-pre-settlement
+payment is the intended behaviour, and it does not depend on who calls the crank
+first because no payment changes a cycle's outcome once that cycle is settled.
+
+Rejecting late payments outright was the alternative considered. It was not
+chosen because it would slash members for lateness the grace period is meant to
+forgive, and would make a payment that arrives one second after the deadline
+fail even when settlement is still hours away.

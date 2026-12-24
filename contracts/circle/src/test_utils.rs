@@ -76,6 +76,8 @@ pub(crate) fn params(env: &Env, token: &Address, size: u32) -> CircleParams {
         description: None,
         invite_only: false,
         join_deadline: None,
+        slash_bps: crate::MAX_SLASH_BPS,
+        post_payout_lock_secs: 0,
     }
 }
 
@@ -97,6 +99,21 @@ pub(crate) fn create_full_circle(f: &Fixture) -> u32 {
     f.client.join(&id, b);
     f.client.join(&id, c);
     id
+}
+
+/// #238: assert the test-only on-chain balance invariant for `id`.
+///
+/// Panics (via the view's own human-readable message, or the assertion here)
+/// if escrowed tokens drift from deposit/contribution accounting.
+pub(crate) fn assert_balance_invariant(f: &Fixture, id: u32) {
+    // Non-`try_` call: returns `()` on `Ok(())` and propagates the view's
+    // human-readable panic message on drift.
+    f.client.assert_balance_invariant(&id);
+}
+
+/// Sized-fixture variant of [`assert_balance_invariant`] for generated tests.
+pub(crate) fn assert_balance_invariant_sized(f: &SizedFixture, id: u32) {
+    f.client.assert_balance_invariant(&id);
 }
 
 pub(crate) fn advance_past_deadline(f: &Fixture, id: u32) {

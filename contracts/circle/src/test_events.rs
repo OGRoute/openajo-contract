@@ -46,10 +46,20 @@ fn every_circle_event_keeps_its_topics_and_data() {
         events::create(e, 7, &a)
     });
     check(e, &id, "join", (7u32, a.clone()), || events::join(e, 7, &a));
+    check(e, &id, "leave", (7u32, a.clone()), || {
+        events::leave(e, 7, &a)
+    });
     check(e, &id, "remove", (7u32, a.clone()), || {
         events::remove(e, 7, &a)
     });
     check(e, &id, "start", 7u32, || events::start(e, 7));
+    check(
+        e,
+        &id,
+        "metrics",
+        (a.clone(), 2u32, 9u32, 40u64, 1_500i128),
+        || events::metrics(e, &a, 2, 9, 40, 1_500),
+    );
     check(e, &id, "paused", true, || events::paused(e, true));
     check(e, &id, "expire", 7u32, || events::expire(e, 7));
     check(e, &id, "creator", (7u32, a.clone(), b.clone()), || {
@@ -57,6 +67,9 @@ fn every_circle_event_keeps_its_topics_and_data() {
     });
     check(e, &id, "contrib", (7u32, a.clone(), 2u32), || {
         events::contrib(e, 7, &a, 2)
+    });
+    check(e, &id, "bonus", (7u32, a.clone(), 10i128, 2u32), || {
+        events::early_bonus(e, 7, &a, 10, 2)
     });
     check(e, &id, "invite", (7u32, a.clone(), b.clone()), || {
         events::invite(e, 7, &a, &b)
@@ -68,6 +81,38 @@ fn every_circle_event_keeps_its_topics_and_data() {
         (7u32, a.clone(), b.clone(), 2u32),
         || events::contrib_for(e, 7, &a, &b, 2),
     );
+    check(
+        e,
+        &id,
+        "received",
+        (7u32, a.clone(), b.clone(), a.clone(), 100i128),
+        || events::received(e, 7, &a, &b, &a, 100),
+    );
+    let r = soroban_sdk::BytesN::from_array(e, &[9u8; 32]);
+    check(e, &id, "anchor_set", (a.clone(), true), || {
+        events::anchor_set(e, &a, true)
+    });
+    check(
+        e,
+        &id,
+        "anchor_open",
+        (7u32, a.clone(), b.clone(), r.clone(), 1_700_000_600u64),
+        || events::anchor_open(e, 7, &a, &b, &r, 1_700_000_600),
+    );
+    check(
+        e,
+        &id,
+        "anchor_conf",
+        (7u32, a.clone(), b.clone(), r.clone(), 100i128),
+        || events::anchor_confirmed(e, 7, &a, &b, &r, 100),
+    );
+    check(
+        e,
+        &id,
+        "anchor_exp",
+        (7u32, a.clone(), b.clone(), r.clone()),
+        || events::anchor_expired(e, 7, &a, &b, &r),
+    );
     check(e, &id, "prepaid", (7u32, a.clone(), 3u32, 300i128), || {
         events::prepaid(e, 7, &a, 3, 300)
     });
@@ -78,6 +123,9 @@ fn every_circle_event_keeps_its_topics_and_data() {
         (7u32, a.clone(), 200i128),
         || events::prepaid_refunded(e, 7, &a, 200),
     );
+    check(e, &id, "refund", (7u32, a.clone(), 150i128), || {
+        events::refund(e, 7, &a, 150)
+    });
     check(e, &id, "slash", (7u32, a.clone(), 100i128), || {
         events::slash(e, 7, &a, 100)
     });
@@ -146,5 +194,11 @@ fn every_circle_event_keeps_its_topics_and_data() {
     );
     check(e, &id, "feewdraw", (a.clone(), 42i128), || {
         events::fees_withdrawn(e, &a, 42)
+    });
+    check(e, &id, "recurred", (7u32, 8u32), || {
+        events::recurred(e, 7, 8)
+    });
+    check(e, &id, "renewal_optout", (7u32, a.clone()), || {
+        events::renewal_opt_out(e, 7, &a)
     });
 }
