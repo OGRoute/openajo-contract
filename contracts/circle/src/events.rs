@@ -308,6 +308,13 @@ pub struct CircleStalled {
     pub admin: Address,
 }
 
+#[contractevent(topics = ["circle", "referral"], data_format = "vec")]
+pub struct CircleReferral {
+    pub id: u32,
+    pub referrer: Address,
+    pub amount: i128,
+}
+
 #[contractevent(topics = ["circle", "xfermem"], data_format = "vec")]
 pub struct CircleMemberTransferred {
     pub id: u32,
@@ -784,6 +791,17 @@ pub fn stalled(env: &Env, id: u32, admin: &Address) {
     CircleStalled {
         id,
         admin: admin.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when a fraction of a recipient's payout is sent to their referrer
+/// at settlement (#272).
+pub fn referral(env: &Env, id: u32, referrer: &Address, amount: i128) {
+    CircleReferral {
+        id,
+        referrer: referrer.clone(),
+        amount,
     }
     .publish(env);
 }

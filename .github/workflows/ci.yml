@@ -53,7 +53,7 @@ jobs:
       # 136 bytes under the previous budget). Reputation, at 17650, stays.
       # Also covers #245's doc-comment growth (main measured 66092, under the
       # old 65536 budget), since both land on top of each other here.
-      CIRCLE_WASM_BUDGET: "118784"
+      CIRCLE_WASM_BUDGET: "120832"
       # Weighted outcomes and token staking (#351, #352) measured 16162
       # bytes with stellar contract build. Keep about 15% headroom.
       # Raised for admin-gated upgrade + two-step admin transfer (#30-#33),

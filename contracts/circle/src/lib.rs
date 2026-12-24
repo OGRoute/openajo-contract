@@ -1672,9 +1672,17 @@ impl CircleContract {
     }
 
     /// Admin only: set the referral basis points (0 = disable referrals).
+    ///
+    /// When a referred member is paid, this fraction of their net payout is
+    /// redirected to their referrer (#272). Reverts `BadParams` above
+    /// [`BPS_DENOMINATOR`] (100 %), which would drive the recipient's share
+    /// negative.
     pub fn set_referral_bps(env: Env, referral_bps: u32) {
         let mut config: GlobalConfig = storage::read_config(&env);
         config.admin.require_auth();
+        if referral_bps > BPS_DENOMINATOR {
+            fail(&env, Error::BadParams, "set_referral_bps", None, None);
+        }
         config.referral_bps = referral_bps;
         env.storage().instance().set(&DataKey::Config, &config);
         extend_instance(&env);
@@ -3174,6 +3182,9 @@ mod test_dispute;
 
 #[cfg(test)]
 mod test_issue_268_272;
+
+#[cfg(test)]
+mod test_issue_272_referral;
 
 #[cfg(test)]
 mod test_issues_34_35_36_37;

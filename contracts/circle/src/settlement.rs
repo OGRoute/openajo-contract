@@ -438,10 +438,30 @@ fn settle_due_cycle(env: Env, circle_id: u32, mut circle: Circle, keeper: Addres
                     .instance()
                     .set(&DataKey::TotalFees, &(total + fee));
             }
+            // #272: referral bonus — a fraction of the recipient's net payout
+            // is redirected to the referrer who brought them in, when the admin
+            // has set a non-zero referral rate. It comes out of the recipient's
+            // share, so the total distributed is unchanged.
+            let mut st = crate::storage::read_member(&env, circle_id, &r);
+            let referral_amount = if config.referral_bps > 0 {
+                if let Some(referrer) = st.referrer.clone() {
+                    let amt =
+                        payout_pot * config.referral_bps as i128 / crate::BPS_DENOMINATOR as i128;
+                    if amt > 0 {
+                        tok.transfer(&this, &referrer, &amt);
+                        crate::events::referral(&env, circle_id, &referrer, amt);
+                    }
+                    amt
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            let payout_pot = payout_pot - referral_amount;
             if payout_pot > 0 {
                 tok.transfer(&this, &r, &payout_pot);
             }
-            let mut st = crate::storage::read_member(&env, circle_id, &r);
             st.received = true;
             // #227: the post-payout lock runs from here.
             st.received_at = now;
