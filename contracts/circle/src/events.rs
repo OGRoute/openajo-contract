@@ -302,6 +302,12 @@ pub struct CircleResumed {
     pub admin: Address,
 }
 
+#[contractevent(topics = ["circle", "stalled"], data_format = "vec")]
+pub struct CircleStalled {
+    pub id: u32,
+    pub admin: Address,
+}
+
 #[contractevent(topics = ["circle", "xfermem"], data_format = "vec")]
 pub struct CircleMemberTransferred {
     pub id: u32,
@@ -767,6 +773,15 @@ pub fn fees_withdrawn(env: &Env, recipient: &Address, amount: i128) {
 /// Emitted when the admin resumes a stalled circle after the time-lock (#273).
 pub fn resume(env: &Env, id: u32, admin: &Address) {
     CircleResumed {
+        id,
+        admin: admin.clone(),
+    }
+    .publish(env);
+}
+
+/// Emitted when the admin stalls an active circle after a full default (#268).
+pub fn stalled(env: &Env, id: u32, admin: &Address) {
+    CircleStalled {
         id,
         admin: admin.clone(),
     }

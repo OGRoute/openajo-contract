@@ -744,6 +744,61 @@ impl CircleContract {
         )
     }
 
+    /// Creator only: open a new circle that belongs to a parent circle group
+    /// (#272). The circle behaves exactly like a standalone circle; its
+    /// `parent_circle_id` records the group it belongs to, letting an indexer
+    /// present related circles together. Reverts `NotFound` if `parent_circle_id`
+    /// is not an existing circle.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_circle_in_group(
+        env: Env,
+        creator: Address,
+        token: Address,
+        contribution: i128,
+        deposit: i128,
+        size: u32,
+        period_secs: u64,
+        meta: Option<BytesN<32>>,
+        start_at: u64,
+        auto_settle: bool,
+        randomize_order: bool,
+        keeper_reward_bps: u32,
+        parent_circle_id: u32,
+    ) -> u32 {
+        // Reverts NotFound if the parent does not exist.
+        let _ = storage::read_circle(&env, parent_circle_id);
+        let id = create_circle_inner(
+            env.clone(),
+            creator,
+            token,
+            contribution,
+            deposit,
+            size,
+            period_secs,
+            0,
+            meta,
+            start_at,
+            auto_settle,
+            randomize_order,
+            keeper_reward_bps,
+            0,
+            None,
+            None,
+            Bytes::new(&env),
+            None,
+            false,
+            None,
+            MAX_SLASH_BPS,
+            0,
+            false,
+            0,
+        );
+        let mut circle = storage::read_circle(&env, id);
+        circle.parent_circle_id = Some(parent_circle_id);
+        storage::write_circle(&env, id, &circle);
+        id
+    }
+
     /// Member only: join an Open circle, escrowing the deposit. Activates the
     /// circle when it reaches `size`.
     pub fn join(env: Env, circle_id: u32, member: Address) {
@@ -2146,6 +2201,32 @@ impl CircleContract {
 
     // ---- Issue #268: Recoverable circles ----------------------------------
 
+    /// Admin only: stall an `Active` circle after a full-default event (#268).
+    ///
+    /// Moves the circle to `Stalled` and records `full_default_at` so the
+    /// 24 h recovery time-lock starts now. A stalled circle accepts no
+    /// contributions or settlements until [`resume_circle`] reactivates it.
+    /// Reverts `BadStatus` unless the circle is currently `Active`.
+    pub fn stall_circle(env: Env, circle_id: u32) {
+        let config: GlobalConfig = storage::read_config(&env);
+        config.admin.require_auth();
+        let mut circle = storage::read_circle(&env, circle_id);
+        if circle.status != CircleStatus::Active {
+            fail(
+                &env,
+                Error::BadStatus,
+                "stall_circle",
+                Some(circle_id),
+                None,
+            );
+        }
+        circle.status = CircleStatus::Stalled;
+        circle.full_default_at = Some(env.ledger().timestamp());
+        storage::write_circle(&env, circle_id, &circle);
+        extend_instance(&env);
+        events::stalled(&env, circle_id, &config.admin);
+    }
+
     /// Admin only: resume a stalled circle after the 24 h time-lock.
     ///
     /// A circle enters `Stalled` status when every remaining active member
@@ -2176,6 +2257,7 @@ impl CircleContract {
             );
         }
         circle.status = CircleStatus::Active;
+        circle.full_default_at = None;
         circle.current_cycle += 1;
         storage::write_circle(&env, circle_id, &circle);
         extend_instance(&env);
@@ -3089,6 +3171,9 @@ mod test;
 
 #[cfg(test)]
 mod test_dispute;
+
+#[cfg(test)]
+mod test_issue_268_272;
 
 #[cfg(test)]
 mod test_issues_34_35_36_37;
