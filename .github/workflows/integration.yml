@@ -54,23 +54,26 @@ jobs:
 
       - name: Start local Stellar network
         run: |
-          stellar network start local &
-          # `stellar network ls` only lists configured networks; it returns
-          # immediately while the quickstart container is still booting, so the
-          # integration binary's first friendbot call raced the RPC coming up.
-          # Poll the actual RPC/friendbot endpoint on :8000 until it answers
-          # (any HTTP status — even an error body — means the service is live).
+          # stellar-cli 28.x runs the local quickstart container with
+          # `container start` (the old `network start` subcommand was removed).
+          stellar container start local
+          # The container boots asynchronously; `container start` returns before
+          # the RPC/friendbot endpoint on :8000 is serving. Poll it until it
+          # answers with a real HTTP status (curl prints 000 on a refused
+          # connection, so only a non-000 code means the service is live).
           up=""
-          for i in $(seq 1 90); do
-            if curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/friendbot 2>/dev/null | grep -qE '^[0-9]'; then
+          for i in $(seq 1 120); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/friendbot 2>/dev/null || echo 000)
+            if [ -n "$code" ] && [ "$code" != "000" ]; then
               up="yes"
-              echo "Local Stellar network RPC is serving on :8000 (after $((i*2))s)."
+              echo "Local Stellar network RPC is serving on :8000 (HTTP $code after $((i*2))s)."
               break
             fi
             sleep 2
           done
           if [ -z "$up" ]; then
             echo "Local Stellar network did not become ready in time." >&2
+            stellar container logs local 2>/dev/null | tail -50 || true
             exit 1
           fi
           stellar network ls
@@ -86,4 +89,4 @@ jobs:
 
       - name: Stop local Stellar network
         if: always()
-        run: stellar network stop local || true
+        run: stellar container stop local || true
