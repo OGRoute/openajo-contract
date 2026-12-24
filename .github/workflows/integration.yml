@@ -55,11 +55,24 @@ jobs:
       - name: Start local Stellar network
         run: |
           stellar network start local &
-          # Wait for the network to be ready.
-          for i in $(seq 1 30); do
-            stellar network ls 2>/dev/null && break
+          # `stellar network ls` only lists configured networks; it returns
+          # immediately while the quickstart container is still booting, so the
+          # integration binary's first friendbot call raced the RPC coming up.
+          # Poll the actual RPC/friendbot endpoint on :8000 until it answers
+          # (any HTTP status — even an error body — means the service is live).
+          up=""
+          for i in $(seq 1 90); do
+            if curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/friendbot 2>/dev/null | grep -qE '^[0-9]'; then
+              up="yes"
+              echo "Local Stellar network RPC is serving on :8000 (after $((i*2))s)."
+              break
+            fi
             sleep 2
           done
+          if [ -z "$up" ]; then
+            echo "Local Stellar network did not become ready in time." >&2
+            exit 1
+          fi
           stellar network ls
 
       - name: Build Wasm contracts
