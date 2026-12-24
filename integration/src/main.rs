@@ -205,7 +205,22 @@ fn run() -> Result<(), String> {
     });
     println!("token: {token_id}");
 
-    // Mint 10_000 units to each member.
+    // Establish a trustline for each member, then mint 10_000 units to each.
+    // A classic asset can only be held by an account that trusts it; without
+    // the trustline the SAC `mint` aborts with TrustlineMissing (Contract #13).
+    for name in ["integ-member-a", "integ-member-b"] {
+        stellar(&[
+            "tx",
+            "new",
+            "change-trust",
+            "--line",
+            &asset,
+            "--source",
+            name,
+            "--network",
+            NETWORK,
+        ])?;
+    }
     for addr in [&member_a, &member_b] {
         stellar(&[
             "contract",
