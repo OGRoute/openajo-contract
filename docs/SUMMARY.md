@@ -21,6 +21,7 @@
 
 ## 📜 Contract reference
 
+* [API reference (generated)](reference/api.md)
 * [circle](reference/circle.md)
 * [Token requirements](reference/tokens.md)
 * [reputation](reference/reputation.md)

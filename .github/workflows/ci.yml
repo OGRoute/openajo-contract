@@ -86,6 +86,11 @@ jobs:
           scripts/test-check-public-docs.sh
           scripts/check-public-docs.sh
 
+      - name: API reference is generated and current
+        run: |
+          python3 scripts/test-gen-api-docs.py
+          python3 scripts/gen-api-docs.py --check
+
       - name: Format check
         run: cargo fmt --all -- --check
 
